@@ -50,3 +50,9 @@
 - ใช้ Script Properties โดยประมาณ 2 ครั้งต่อ sensor write หรือ 2,880 ครั้ง/วัน เมื่อเขียนทุกนาที การดูตลอด 24 ชั่วโมงใช้ 2,880 requests/วันต่อผู้ชมสำหรับ history และ session check บวก 1,440 requests/วันหากเปิด alarm ค้างไว้ และเพิ่มอีกหนึ่ง property read ต่อ cache miss การดู 8 ชั่วโมงอยู่ที่ประมาณ 960 requests สำหรับ history และ session check ก่อนเพิ่ม alarm และ cache misses
 - หากดูตลอด 24 ชั่วโมง 10 คน จะมีอย่างน้อย 31,680 property ops/วันรวม device write เมื่อพิจารณา history และ session และอย่างน้อย 46,080 เมื่อเปิด alarm ทั้งหมด ค่าเหล่านี้ยังไม่รวม cache miss, alarm writes, login/logout หรือ retries จึงอาจเข้าใกล้เพดาน consumer 50,000 property operations/วัน ที่เพดาน consumer แยกอีกชุด Apps Script ให้ 30 concurrent executions/ผู้ใช้, 6 นาที/ครั้ง และ trigger runtime รวม 90 นาที/วัน การยิง POST จาก ESP32 เข้าหาเว็บแอปโดยตรงไม่ใช้โควตา `UrlFetchApp` ขาออก. [Google Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
 - History cache 45 วินาทีต่อช่วงเวลา และ alarm cache 30 วินาทีหลังยืนยัน session เพื่อแชร์ผลอ่าน Spreadsheet ช่วง 30 วันคืนอย่างมาก 480 จุด สคริปต์ retention เป็นรายวันและลบเฉพาะแถวที่ timestamp เก่ากว่า 30 วันสำหรับ `eem12-01`
+
+## Final Review
+
+- คู่มือตั้ง `COMMAND_SIGNING_KEY` เป็น Operator Access Code ต้นฉบับ Firmware ทำ SHA-256 ภายในหนึ่งครั้ง ส่วน `ACCESS_CODE_VERIFIER` ใช้เฉพาะ Apps Script
+- [MQTT interoperability fixtures](tests/mqtt-interop/v1.json) ใช้ร่วมกับ ESP32 ได้ ครอบคลุม Availability (online และ Last Will), Telemetry, State, ACK และ command envelope สำหรับตรวจ HMAC การทดสอบบน Web ตรวจว่า HMAC ตรงกันเมื่อใช้ Access Code ต้นฉบับ และลายเซ็นต่างกันเมื่อป้อนค่า SHA-256 ล่วงหน้าทั้งแบบไบต์ดิบและ hex
+- TypeScript, production build, Node tests 8 รายการ, Edge browser tests 4 รายการ และ release scans ผ่าน ตรวจ fixture บน Web แล้ว ส่วน ESP32 hardware acceptance ยังรอทดสอบกับ firmware

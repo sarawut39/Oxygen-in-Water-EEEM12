@@ -8,7 +8,7 @@ const sourceRoots = [
   "MQTT_PROTOCOL_V1.md", "GITHUB_PAGES_INSTALLATION.md", "GOOGLE_SHEETS_INSTALLATION.md",
   "WEB_FINAL_TEST_REPORT.md",
 ];
-const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.mjs|src\/[a-z-]+\.(?:ts|css)|tests\/[a-z0-9.-]+\.mjs|index\.html|package(?:-lock)?\.json|tsconfig\.json|vite\.config\.ts|(?:MQTT_PROTOCOL_V1|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_TEST_REPORT)\.md)$/;
+const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.mjs|src\/[a-z-]+\.(?:ts|css)|tests\/(?:[a-z0-9.-]+\.mjs|mqtt-interop\/v1\.json)|index\.html|package(?:-lock)?\.json|tsconfig\.json|vite\.config\.ts|(?:MQTT_PROTOCOL_V1|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_TEST_REPORT)\.md)$/;
 const outputFiles = /^dist\/(?:index\.html|404\.html|config\.json|\.nojekyll|assets\/[\w-]+\.(?:js|css))$/;
 const forbidden = [
   ["private-key material", /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/],
@@ -54,7 +54,7 @@ for (const path of paths) {
   for (const [label, pattern] of forbidden) {
     if (pattern.test(content)) throw new Error(`Possible ${label} in ${path}`);
   }
-  if (args.has("--dist") && extname(path) === ".js" && /MOCK_EEEM12|AUTHENTICATION_TEST_ONLY/.test(content)) {
+  if (args.has("--dist") && extname(path) === ".js" && /MOCK_EEEM12|AUTHENTICATION_TEST_ONLY|EEEM12_INTEROP_BOOT_V1/.test(content)) {
     throw new Error("Found a test fixture marker in " + path);
   }
 }

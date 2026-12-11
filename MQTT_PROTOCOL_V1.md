@@ -35,6 +35,8 @@ While signed in and visible, the browser sends `{"protocol_version":1,"device_id
 
 `body_b64` encodes the exact UTF-8 command body bytes in Base64URL without padding. The body has `protocol_version`, UUID v4 `command_id`, `device_id`, the current `boot_id`, `issued_at_ms`, `expires_at_ms`, `type` and `payload`. Lifetime is 10 seconds. The envelope's `sig` is lowercase hex HMAC-SHA256 of the UTF-8 string `oxycloud-command-v1.` concatenated with `body_b64`. The HMAC key is the **32 raw SHA-256 bytes** of the operator access code. Browser Web Crypto and an independent Node implementation are compared in the tests. Verify on the ESP32 with the same bytes and a test-only key before installing a live key.
 
+Provision the original operator access code as `COMMAND_SIGNING_KEY` on the ESP32. The firmware derives the raw HMAC key by hashing those UTF-8 bytes once. Do not provision the derived digest or the Apps Script verifier as `COMMAND_SIGNING_KEY`.
+
 | Type | Payload | Guard |
 | --- | --- | --- |
 | `START` | `{}` | Confirmed system and motor off, fresh current boot, firmware physical permissives |
@@ -49,3 +51,11 @@ The firmware must verify the original signature bytes, identity, timestamps and 
 ACK contains `protocol_version`, `device_id`, `boot_id`, `command_id`, `timestamp_ms`, `status`, `reason` (up to 180 characters, may be empty) and a full `state` snapshot. `status` is `APPLIED`, `REJECTED`, `DUPLICATE` or `UNKNOWN`. Browser state comes from validated telemetry/state or an `APPLIED` ACK with a newer current-boot snapshot. The MQTT PUBACK only confirms broker delivery. The UI waits for an ESP32 ACK and shows `UNKNOWN` on timeout, connection loss or device change. START has no automatic retry. After a START/STOP request, another START requires confirmed OFF and telemetry newer than the prior command's expiry.
 
 Before enabling remote control, record acceptance for exact ACLs, steady and reconnect timing, expiry/replay/reboot, negative ACK and STOP precedence, VFD gating, physical readback, and safe simultaneous Blynk/local operation. Run the initial hardware checks with actuator power isolated and an independent physical STOP available. The website cannot replace the hardware STOP.
+
+## Shared ESP32 test fixtures
+
+Use [`tests/mqtt-interop/v1.json`](tests/mqtt-interop/v1.json) in the Web and ESP32 test suites. The file contains complete MQTT messages with topic, publisher QoS and retain settings, and JSON payloads for online Availability, the offline Last Will, Telemetry, State and ACK. The Availability payload fields are `protocol_version`, `device_id`, `boot_id`, `timestamp_ms` and boolean `online`.
+
+For ESP32 verification, use `hmac.fixture_operator_access_code_utf8` as the test value of `COMMAND_SIGNING_KEY` and `hmac.verify_at_ms` as the test clock. Feed `hmac.command.payload` directly to the verifier. Compare the derived digest in hex with `hmac.expected_key_sha256_hex` and the decoded body byte-for-byte with `hmac.body_json_utf8`. Verify the HMAC against the envelope's original `body_b64` before parsing the body; JSON serialization can change the signed bytes. The ACK fixture uses the same command ID and boot ID. Use these fixed values in local tests only.
+
+The `retain` fields describe what the ESP32 sets when publishing. In MQTT 3.1.1 the broker may deliver retained State with `retain: true` on subscription and delivers a live State publication with `retain: false` to an existing subscriber. The Web tests check both deliveries and the Last Will's connection-time timestamp.

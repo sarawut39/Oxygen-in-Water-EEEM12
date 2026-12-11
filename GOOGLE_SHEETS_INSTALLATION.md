@@ -31,7 +31,7 @@ print("ACCESS_CODE_VERIFIER", verifier)
 print("DEVICE_TOKEN_HASH", device_hash)
 ```
 
-กุญแจลงนามสำหรับ ESP32 คำนวณในหน่วยความจำด้วย `sha256(access).digest()` ส่ง 32 ไบต์ดิบให้ช่องทาง provision ที่เครื่องรองรับ ถ้า provisioner รับ hex ให้ใช้ผล `.hex()` และให้ firmware ถอดกลับเป็น 32 ไบต์ก่อนใช้ HMAC เก็บกุญแจในที่เก็บ secret ของ ESP32 โดยแยกจาก credential ของ Device MQTT และ token สำหรับ Google API ใช้ค่าตัวอย่างเฉพาะใน mock ห้ามวางค่าจริงใน source, build, terminal history, Git, แชต หรือ error logs
+ตั้ง `COMMAND_SIGNING_KEY` ฝั่ง ESP32 เป็น **Operator Access Code ต้นฉบับ** ตามตัวอักษรที่ผู้ใช้กรอกในหน้าเว็บ Firmware ทำ SHA-256 กับข้อความ UTF-8 นี้ภายในหนึ่งครั้งเพื่อได้กุญแจ HMAC ขนาด 32 ไบต์ จึงห้าม provision ค่า SHA-256 ที่คำนวณไว้แล้ว ไม่ว่าจะอยู่ในรูปไบต์ดิบหรือ hex และห้ามใช้ `ACCESS_CODE_VERIFIER` แทน เก็บค่าต้นฉบับผ่านช่องทาง provision สำหรับ secret ของ ESP32 โดยแยกจาก credential ของ Device MQTT และ token สำหรับ Google API ใช้ค่าตัวอย่างเฉพาะในการทดสอบ ห้ามวางค่าจริงใน source, build, terminal history, Git, แชต หรือ error logs
 
 ## Deploy เวอร์ชันใหม่โดยรักษา URL
 

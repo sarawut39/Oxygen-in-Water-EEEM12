@@ -1,0 +1,148 @@
+{
+  "fixture_version": 1,
+  "mqtt_version": "3.1.1",
+  "messages": {
+    "availability_online": {
+      "topic": "oxycloud/v1/eem12-01/availability",
+      "qos": 1,
+      "retain": true,
+      "payload": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_INTEROP_BOOT_V1",
+        "timestamp_ms": 1796947200000,
+        "online": true
+      }
+    },
+    "availability_last_will": {
+      "topic": "oxycloud/v1/eem12-01/availability",
+      "qos": 1,
+      "retain": true,
+      "payload": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_INTEROP_BOOT_V1",
+        "timestamp_ms": 1796947200000,
+        "online": false
+      }
+    },
+    "telemetry": {
+      "topic": "oxycloud/v1/eem12-01/telemetry",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_INTEROP_BOOT_V1",
+        "timestamp_ms": 1796947201000,
+        "seq": 1,
+        "do_mg_l": 7.5,
+        "ph": 7.1,
+        "temperature_c": 24.3,
+        "pressure_bar": 0.33,
+        "voltage_v": 220,
+        "current_a": 0.4,
+        "power_w": 120,
+        "energy_kwh": 1.2,
+        "line_frequency_hz": 50,
+        "power_factor": 0.7,
+        "vfd_frequency_hz": null,
+        "system_enabled": false,
+        "motor_running": false,
+        "valve_open": false,
+        "mode_auto": true,
+        "vfd_manual": false,
+        "freq_select": 50,
+        "do_min": 4,
+        "do_max": 8
+      }
+    },
+    "state": {
+      "topic": "oxycloud/v1/eem12-01/state",
+      "qos": 1,
+      "retain": true,
+      "payload": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_INTEROP_BOOT_V1",
+        "timestamp_ms": 1796947202000,
+        "seq": 2,
+        "do_mg_l": 7.5,
+        "ph": 7.1,
+        "temperature_c": 24.3,
+        "pressure_bar": 0.33,
+        "voltage_v": 220,
+        "current_a": 0.4,
+        "power_w": 120,
+        "energy_kwh": 1.2,
+        "line_frequency_hz": 50,
+        "power_factor": 0.7,
+        "vfd_frequency_hz": null,
+        "system_enabled": false,
+        "motor_running": false,
+        "valve_open": false,
+        "mode_auto": true,
+        "vfd_manual": false,
+        "freq_select": 50,
+        "do_min": 4,
+        "do_max": 8
+      }
+    },
+    "ack": {
+      "topic": "oxycloud/v1/eem12-01/ack",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_INTEROP_BOOT_V1",
+        "timestamp_ms": 1796947202700,
+        "command_id": "82481a9c-2cad-4140-b1ce-94d1670bf237",
+        "status": "APPLIED",
+        "reason": "",
+        "state": {
+          "protocol_version": 1,
+          "device_id": "eem12-01",
+          "boot_id": "EEEM12_INTEROP_BOOT_V1",
+          "timestamp_ms": 1796947202600,
+          "seq": 3,
+          "do_mg_l": 7.5,
+          "ph": 7.1,
+          "temperature_c": 24.3,
+          "pressure_bar": 0.33,
+          "voltage_v": 220,
+          "current_a": 0.4,
+          "power_w": 120,
+          "energy_kwh": 1.2,
+          "line_frequency_hz": 50,
+          "power_factor": 0.7,
+          "vfd_frequency_hz": null,
+          "system_enabled": false,
+          "motor_running": false,
+          "valve_open": false,
+          "mode_auto": true,
+          "vfd_manual": true,
+          "freq_select": 50,
+          "do_min": 4,
+          "do_max": 8
+        }
+      }
+    }
+  },
+  "hmac": {
+    "fixture_operator_access_code_utf8": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "expected_key_sha256_hex": "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e",
+    "verify_at_ms": 1796947202600,
+    "signature_prefix_utf8": "oxycloud-command-v1.",
+    "body_json_utf8": "{\"protocol_version\":1,\"command_id\":\"82481a9c-2cad-4140-b1ce-94d1670bf237\",\"device_id\":\"eem12-01\",\"boot_id\":\"EEEM12_INTEROP_BOOT_V1\",\"issued_at_ms\":1796947202500,\"expires_at_ms\":1796947212500,\"type\":\"SET_VFD_MANUAL\",\"payload\":{\"value\":true}}",
+    "command": {
+      "topic": "oxycloud/v1/eem12-01/command",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "body_b64": "eyJwcm90b2NvbF92ZXJzaW9uIjoxLCJjb21tYW5kX2lkIjoiODI0ODFhOWMtMmNhZC00MTQwLWIxY2UtOTRkMTY3MGJmMjM3IiwiZGV2aWNlX2lkIjoiZWVtMTItMDEiLCJib290X2lkIjoiRUVFTTEyX0lOVEVST1BfQk9PVF9WMSIsImlzc3VlZF9hdF9tcyI6MTc5Njk0NzIwMjUwMCwiZXhwaXJlc19hdF9tcyI6MTc5Njk0NzIxMjUwMCwidHlwZSI6IlNFVF9WRkRfTUFOVUFMIiwicGF5bG9hZCI6eyJ2YWx1ZSI6dHJ1ZX19",
+        "sig": "af81580132411d09ff43a62c99246ef9e2a5f7dd927ae1f0c5e47f699e16fca6"
+      }
+    }
+  }
+}

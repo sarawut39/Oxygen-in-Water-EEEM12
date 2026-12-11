@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { commandAllowed, commandBody, DeviceState, idleFreshnessMs, parseAck, parseAlarm, parseAvailability,
   parseReading, sign, signingKey, topic } from "../src/protocol.ts";
-import { deviceId, fakeCode, identity, telemetry } from "./fixtures.mjs";
+import { deviceId, identity, telemetry } from "./fixtures.mjs";
 
 const now = 1796947200000;
+const interop = JSON.parse(readFileSync(new URL("./mqtt-interop/v1.json", import.meta.url), "utf8"));
+
 test("v1 rejects malformed types, cross-device messages and incomplete state", () => {
   assert.equal(parseReading(telemetry(now), deviceId).vfd_frequency_hz, null);
   for (const changes of [
@@ -44,19 +47,78 @@ test("telemetry requires current availability and ignores retained, reordered an
   assert.equal(state.accept(telemetry(now + 25, { boot_id: "boot-b", seq: 2 }), now + 25), true);
 });
 
-test("Web Crypto signatures match independent Node HMAC byte-for-byte", async () => {
-  const reading = telemetry(now);
-  const body = commandBody({ type: "SET_FREQUENCY", payload: { value: 60 } }, reading, now);
-  const envelope = await sign(body, await signingKey(fakeCode()));
-  assert.equal(envelope.body_b64, Buffer.from(JSON.stringify(body), "utf8").toString("base64url"));
-  const key = createHash("sha256").update(fakeCode(), "utf8").digest();
-  const expected = createHmac("sha256", key).update("oxycloud-command-v1." + envelope.body_b64, "utf8").digest("hex");
-  assert.equal(envelope.sig, expected);
+test("shared ESP32 Availability, Telemetry, State and ACK fixtures match the Web contract", () => {
+  const { availability_online, availability_last_will, telemetry, state, ack } = interop.messages;
+  for (const [packet, name, qos, retain] of [
+    [availability_online, "availability", 1, true],
+    [availability_last_will, "availability", 1, true],
+    [telemetry, "telemetry", 0, false],
+    [state, "state", 1, true],
+    [ack, "ack", 1, false],
+  ]) {
+    assert.equal(packet.topic, topic(deviceId, name));
+    assert.equal(packet.qos, qos);
+    assert.equal(packet.retain, retain);
+  }
+  for (const availability of [availability_online, availability_last_will]) {
+    assert.deepEqual(Object.keys(availability.payload).sort(),
+      ["boot_id", "device_id", "online", "protocol_version", "timestamp_ms"]);
+  }
+  const online = parseAvailability(availability_online.payload, deviceId);
+  const will = parseAvailability(availability_last_will.payload, deviceId);
+  const first = parseReading(telemetry.payload, deviceId);
+  const snapshot = parseReading(state.payload, deviceId);
+  const reply = parseAck(ack.payload, deviceId);
+  assert.ok(online && will && first && snapshot && reply);
+  assert.equal(online.online, true);
+  assert.equal(will.online, false);
+  assert.equal(will.timestamp_ms, online.timestamp_ms);
+  assert.equal(first.vfd_frequency_hz, null);
+  assert.equal(reply.state.vfd_manual, true);
+  assert.equal(reply.status, "APPLIED");
+  assert.equal(parseAck({ ...reply, state: { ...reply.state, boot_id: "old" } }, deviceId), null);
+  assert.equal(parseAck({ ...reply, status: "SUCCESS" }, deviceId), null);
+
+  const device = new DeviceState(idleFreshnessMs);
+  device.link(true);
+  assert.equal(device.setAvailability(online, online.timestamp_ms, availability_online.retain), true);
+  assert.equal(device.accept(first, first.timestamp_ms, telemetry.retain), true);
+  assert.equal(device.accept(snapshot, snapshot.timestamp_ms, state.retain), false);
+  assert.equal(device.accept(snapshot, snapshot.timestamp_ms, false), true);
+  assert.equal(device.accept(reply.state, reply.timestamp_ms, ack.retain), true);
+  assert.equal(device.setAvailability(will, reply.timestamp_ms + 100, availability_last_will.retain), true);
+  assert.equal(device.view(reply.timestamp_ms + 100).status, "offline");
+});
+
+test("shared ESP32 HMAC fixture matches Web Crypto and rejects provisioning the SHA-256 digest", async () => {
+  const vector = interop.hmac;
+  const packet = vector.command;
+  const envelope = packet.payload;
+  const body = JSON.parse(vector.body_json_utf8);
+  const code = vector.fixture_operator_access_code_utf8;
+  assert.equal(packet.topic, topic(deviceId, "command"));
+  assert.equal(packet.qos, 1);
+  assert.equal(packet.retain, false);
+  assert.equal(envelope.body_b64, Buffer.from(vector.body_json_utf8, "utf8").toString("base64url"));
+  assert.equal(body.command_id, interop.messages.ack.payload.command_id);
+  assert.equal(body.boot_id, interop.messages.ack.payload.boot_id);
   assert.equal(body.expires_at_ms - body.issued_at_ms, 10_000);
-  const ack = { ...identity(now + 1), command_id: body.command_id, status: "APPLIED", reason: "", state: reading };
-  assert.equal(parseAck(ack, deviceId).status, "APPLIED");
-  assert.equal(parseAck({ ...ack, state: { ...reading, boot_id: "old" } }, deviceId), null);
-  assert.equal(parseAck({ ...ack, status: "SUCCESS" }, deviceId), null);
+  assert.ok(vector.verify_at_ms >= body.issued_at_ms && vector.verify_at_ms < body.expires_at_ms);
+  assert.equal(vector.signature_prefix_utf8, "oxycloud-command-v1.");
+
+  const key = createHash("sha256").update(code, "utf8").digest();
+  assert.equal(key.toString("hex"), vector.expected_key_sha256_hex);
+  const signedInput = vector.signature_prefix_utf8 + envelope.body_b64;
+  assert.equal(createHmac("sha256", key).update(signedInput, "utf8").digest("hex"), envelope.sig);
+  assert.deepEqual(await sign(body, await signingKey(code)), envelope);
+  for (const prehashed of [key, vector.expected_key_sha256_hex]) {
+    const doubleHashed = createHash("sha256").update(prehashed).digest();
+    assert.notEqual(createHmac("sha256", doubleHashed).update(signedInput, "utf8").digest("hex"), envelope.sig);
+  }
+
+  const generated = commandBody({ type: "SET_VFD_MANUAL", payload: { value: true } },
+    interop.messages.state.payload, body.issued_at_ms);
+  assert.deepEqual({ ...generated, command_id: body.command_id }, body);
 });
 
 test("VFD frequency, threshold ordering and START/STOP issuance checks", () => {
