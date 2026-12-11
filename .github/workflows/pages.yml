@@ -31,7 +31,9 @@ jobs:
       - run: npm test
       - run: npm run scan -- --tracked
       - run: npm run build
+      - run: npm run build:remote-control
       - run: npm run scan -- --dist
+      - run: npm run scan -- --dist --dist-remote-control
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - uses: actions/configure-pages@v5
@@ -39,7 +41,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          path: dist
+          path: dist-remote-control
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

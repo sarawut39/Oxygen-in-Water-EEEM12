@@ -59,3 +59,23 @@ Use [`tests/mqtt-interop/v1.json`](tests/mqtt-interop/v1.json) in the Web and ES
 For ESP32 verification, use `hmac.fixture_operator_access_code_utf8` as the test value of `COMMAND_SIGNING_KEY` and `hmac.verify_at_ms` as the test clock. Feed `hmac.command.payload` directly to the verifier. Compare the derived digest in hex with `hmac.expected_key_sha256_hex` and the decoded body byte-for-byte with `hmac.body_json_utf8`. Verify the HMAC against the envelope's original `body_b64` before parsing the body; JSON serialization can change the signed bytes. The ACK fixture uses the same command ID and boot ID. Use these fixed values in local tests only.
 
 The `retain` fields describe what the ESP32 sets when publishing. In MQTT 3.1.1 the broker may deliver retained State with `retain: true` on subscription and delivers a live State publication with `retain: false` to an existing subscriber. The Web tests check both deliveries and the Last Will's connection-time timestamp.
+
+## Local bidirectional simulator
+
+```powershell
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd run simulator
+```
+
+Run from `eeem12-web`. The command opens the existing Dashboard and Login in a dedicated Chromium window on `127.0.0.1`. Enter the simulator-only password printed in the terminal. Close the window or press Ctrl+C to stop. The simulator uses in-memory Apps Script services, the same password, session and command-key checks as the website, and fresh credentials scoped to each run.
+
+Simulator MQTT packets use `oxycloud/v1/eem12-sim-01/` inside that browser context. The simulator handles MQTT authentication and exact-topic subscriptions, validates command signatures, boot ID, expiry and replay, and returns ACK, State and Telemetry from its own model. External requests are blocked in the simulator context. The base build and the separate Remote Control build both use the production device ID in their config.
+
+The simulator follows the default `VFD_DIGITAL_CONTROL` path in the available ESP32 sources. In `phase06d5a-integration/development`, `PumpController::start()` enables the VFD and `update()` opens the solenoid valve at `VFD_START_DELAY_MS` (5,000 ms). The active `stop()` stops the VFD and closes the valve immediately, including during START. The configured 5,000 ms STOP delay belongs to the inactive delayed-stop path.
+
+System Enabled records the accepted system command. Pump LED follows the simulated VFD RUN output through `motor_running`, and Valve LED follows `valve_open` after the separate valve transition. The simulator also includes `vfd_running` in its local snapshots. Physical motor speed and valve position are outside this source-based model.
+
+In Manual, enable the system and turn on VFD Manual (V20) to start. The 50/60 Hz selection (V21) changes actual VFD output once the Manual sequence is running. Auto starts at 60 Hz and applies the 6.2/6.8 mg/L defaults with the firmware's 30-second hold between automatic frequency changes. DO below Min selects 60 Hz and DO above Max selects 50 Hz. DO within the band retains the current frequency.
+
+The simulator maps the MQTT v1 commands to the cited firmware control behavior. The available firmware uses Blynk and an older web transport, so its MQTT v1 ACK timing and deployed hardware behavior require separate verification.

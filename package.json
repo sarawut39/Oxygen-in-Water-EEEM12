@@ -8,9 +8,11 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "test:browser": "node --test tests/browser.e2e.mjs",
+    "test:browser": "node --experimental-strip-types --test tests/*.e2e.mjs",
     "scan": "node scripts/scan-release.mjs",
     "build": "vite build && node scripts/pages-output.mjs",
+    "build:remote-control": "vite build --outDir dist-remote-control && node scripts/pages-output.mjs --remote-control",
+    "simulator": "npm run build && node --experimental-strip-types scripts/simulator.mjs",
     "preview": "vite preview"
   },
   "dependencies": { "mqtt": "5.17.0" },

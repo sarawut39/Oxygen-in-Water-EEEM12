@@ -62,4 +62,15 @@ curl.exe -fL https://sarawut39.github.io/Oxygen-in-Water-EEEM12/
 
 ชุดนี้เผยแพร่เป็นหน้า Login ได้ก่อนเตรียม credentials โดยมี operator username ว่างและปิดทั้ง sync และ remote control เมื่อมี operator แบบ read-only ที่ผ่านการตรวจสิทธิ์แล้ว สามารถเปิดดู dashboard โดยคง flags ไว้เป็น `false` การเปิด sync ต้องยืนยันสิทธิ์ publish เฉพาะ topic ตาม protocol ก่อน การเปิด remote control ต้องได้ผลผ่านจริงจาก ACL, firmware protocol และ Hardware Safety Acceptance
 
+### เตรียม build สำหรับ Remote Control
+
+```powershell
+npm.cmd run build:remote-control
+npm.cmd run scan -- --dist-remote-control
+```
+
+ผลลัพธ์อยู่ที่ `dist-remote-control` โดยใช้บัญชีและ endpoints จาก `public/config.json` และตั้ง `remoteControlEnabled` กับ `syncEnabled` เป็น `true` ในไฟล์ config ของ build นี้เท่านั้น Workflow ของ Pages ยังเผยแพร่ `dist` จาก `npm run build` ซึ่งเป็นแบบ read-only การเตรียม build เป็นงานในเครื่อง ส่วนการอนุญาตควบคุมต้องผ่าน App Script session, `REMOTE_CONTROL_ENABLED`, `REMOTE_CONTROL_SAFETY_ACCEPTED`, MQTT ACL และ interlocks ของอุปกรณ์จริง
+
+ทดสอบปุ่มต่าง ๆ ใน Simulator ก่อน โดยรัน `npm.cmd run simulator` และใช้รหัสชั่วคราวที่แสดงใน Terminal. [วิธีรันและ MQTT topics ของ Simulator](MQTT_PROTOCOL_V1.md#local-bidirectional-simulator)
+
 หากต้อง rollback หน้า Pages ให้ deploy commit ของ shell ที่ปิด flags ผ่าน Actions หรือ revert commit ที่เปิดสิทธิ์และตรวจ workflow ใหม่ กรณีต้องปิดคำสั่งทันทีให้ถอดสิทธิ์ที่ broker และตัด connection ตามขั้นตอนหน้างานด้วย เก็บ ZIP baseline ในเครื่องสำหรับกลับไปรันระบบเดิม โดยใช้ตัวแปรลับเดิมจากแหล่งเก็บส่วนตัว
