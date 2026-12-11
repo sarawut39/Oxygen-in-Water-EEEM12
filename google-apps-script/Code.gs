@@ -1,0 +1,373 @@
+const DEVICE_ID = "eem12-01";
+const DAY_MS = 86400000;
+const RETENTION_MS = 30 * DAY_MS;
+const SESSION_MS = 8 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const SESSION_LIMIT = 32;
+const FUTURE_MS = 5000;
+const SENSOR_KEYS = [
+  "do_mg_l", "ph", "temperature_c", "pressure_bar", "voltage_v", "current_a",
+  "power_w", "energy_kwh", "line_frequency_hz", "power_factor", "vfd_frequency_hz",
+];
+const SWITCH_KEYS = ["system_enabled", "motor_running", "valve_open", "mode_auto", "vfd_manual"];
+const SENSOR_HEADERS = [
+  "timestamp_ms", "received_at_ms", "device_id", "boot_id", "record_id", "protocol_version", "seq",
+  ...SENSOR_KEYS, ...SWITCH_KEYS, "freq_select", "do_min", "do_max",
+];
+const ALARM_HEADERS = ["timestamp_ms", "device_id", "boot_id", "alarm_id", "alarm_code", "message", "status"];
+const HISTORY_PERIODS = [600, 3600, 43200, 86400, 604800, 2592000];
+const SESSION_PROPERTY = "EEEM12_SESSIONS_V1";
+const THROTTLE_PROPERTY = "EEEM12_LOGIN_LIMIT_V1";
+const RETENTION_HANDLER = "pruneHistoryEEEM12";
+const TEXT_ESCAPE = "\u200b";
+
+function doGet() {
+  return json_({ ok: true, service: "Oxygen EEEM12 API", protocol_version: 1 });
+}
+
+function doPost(e) {
+  try {
+    const body = parseBody_(e);
+    const props = PropertiesService.getScriptProperties();
+    const now = Date.now();
+    const action = body.action;
+    if (action === "login") return json_(login_(props, body.access_code, now));
+    if (action === "device-telemetry" || action === "device-alarm") {
+      requireDevice_(props, body.device_token);
+      return json_(writeDevice_(props, body, now, action === "device-alarm"));
+    }
+    if (action === "logout") return json_(logout_(props, body.session_token, now));
+    if (action === "session" || action === "history" || action === "alarms") {
+      const session = requireSession_(props, body.session_token, now);
+      if (action === "session") return json_({ ok: true, expires_at_ms: session.expiry });
+      if (action === "history") {
+        if (!HISTORY_PERIODS.includes(body.seconds)) fail_("INVALID_PERIOD");
+        return json_(cachedRead_("history-" + body.seconds, now, 45, () => readHistory_(props, body.seconds, now)));
+      }
+      return json_(cachedRead_("alarms", now, 30, () => readAlarms_(props, now)));
+    }
+    fail_("BAD_ACTION");
+  } catch (error) {
+    return json_({ ok: false, error: error instanceof ApiError_ ? error.message : "INTERNAL" });
+  }
+}
+
+class ApiError_ extends Error {}
+function fail_(code) { throw new ApiError_(code); }
+function json_(data) {
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+function parseBody_(e) {
+  const post = e && e.postData;
+  if (!post || typeof post.contents !== "string" || post.contents.length > 8192 ||
+      Number(post.length) > 8192 || !/^text\/plain(?:\s*;\s*charset=utf-8)?$/i.test(post.type || "")) {
+    fail_("BAD_REQUEST");
+  }
+  let body;
+  try { body = JSON.parse(post.contents); } catch (_) { fail_("BAD_REQUEST"); }
+  if (!object_(body)) fail_("BAD_REQUEST");
+  return body;
+}
+function object_(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
+function finite_(value) { return typeof value === "number" && Number.isFinite(value); }
+function epoch_(value) { return Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000; }
+function id_(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value); }
+function limit_(value) { return finite_(value) && value >= 0 && value <= 20; }
+function digest_(value) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, value, Utilities.Charset.UTF_8)
+    .map((byte) => ("0" + (byte & 255).toString(16)).slice(-2)).join("");
+}
+function verifier_(props, name) {
+  const value = props.getProperty(name);
+  if (!value || !/^[0-9a-f]{64}$/.test(value)) fail_("UNCONFIGURED");
+  return value;
+}
+function equalDigest_(a, b) {
+  let difference = 0;
+  for (let i = 0; i < 64; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+function credential_(value) {
+  return typeof value === "string" && value.length >= 32 && value.length <= 128 &&
+    /^[\x21-\x7e]+$/.test(value);
+}
+function withLock_(work) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) fail_("BUSY");
+  try { return work(); } finally { lock.releaseLock(); }
+}
+function getState_(props, name) {
+  const value = props.getProperty(name);
+  return value ? JSON.parse(value) : {};
+}
+function cleanSessions_(sessions, now) {
+  for (const key of Object.keys(sessions)) {
+    if (!epoch_(sessions[key]) || sessions[key] <= now) delete sessions[key];
+  }
+  return sessions;
+}
+function login_(props, code, now) {
+  return withLock_(() => {
+    const verifier = verifier_(props, "ACCESS_CODE_VERIFIER");
+    const prior = getState_(props, THROTTLE_PROPERTY);
+    const window = prior.until > now ? prior : { until: now + LOGIN_WINDOW_MS, failures: 0 };
+    if (window.failures >= 12) fail_("RATE_LIMITED");
+    if (!credential_(code) || !equalDigest_(verifier, digest_("oxycloud-access-verifier-v1." + code))) {
+      window.failures++;
+      props.setProperty(THROTTLE_PROPERTY, JSON.stringify(window));
+      fail_("AUTH_INVALID");
+    }
+    const sessions = cleanSessions_(getState_(props, SESSION_PROPERTY), now);
+    if (Object.keys(sessions).length >= SESSION_LIMIT) fail_("RATE_LIMITED");
+    const token = [Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid()].join("").replace(/-/g, "");
+    const expiry = now + SESSION_MS;
+    sessions[digest_("oxycloud-session-v1." + token)] = expiry;
+    props.setProperty(SESSION_PROPERTY, JSON.stringify(sessions));
+    return { ok: true, session_token: token, expires_at_ms: expiry };
+  });
+}
+function requireSession_(props, token, now) {
+  if (typeof token !== "string" || !/^[0-9a-f]{96}$/.test(token)) fail_("SESSION_INVALID");
+  const key = digest_("oxycloud-session-v1." + token);
+  const expiry = getState_(props, SESSION_PROPERTY)[key];
+  if (!epoch_(expiry) || expiry <= now) fail_("SESSION_INVALID");
+  return { key, expiry };
+}
+function logout_(props, token, now) {
+  return withLock_(() => {
+    const session = requireSession_(props, token, now);
+    const sessions = cleanSessions_(getState_(props, SESSION_PROPERTY), now);
+    delete sessions[session.key];
+    props.setProperty(SESSION_PROPERTY, JSON.stringify(sessions));
+    return { ok: true };
+  });
+}
+function requireDevice_(props, token) {
+  const verifier = verifier_(props, "DEVICE_TOKEN_HASH");
+  if (!credential_(token) || !equalDigest_(verifier, digest_(token))) fail_("AUTH_INVALID");
+}
+
+function workbook_(props) {
+  const id = props.getProperty("SPREADSHEET_ID");
+  if (!id) fail_("UNCONFIGURED");
+  return SpreadsheetApp.openById(id);
+}
+function sheet_(book, name, headers, setup) {
+  let sheet = book.getSheetByName(name);
+  if (!sheet && setup) sheet = book.insertSheet(name);
+  if (!sheet) fail_("SCHEMA_MISMATCH");
+  if (setup && !sheet.getLastRow()) {
+    if (sheet.getMaxColumns() < headers.length) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
+    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  if (sheet.getLastColumn() !== headers.length) fail_("SCHEMA_MISMATCH");
+  const existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+  if (!headers.every((name, index) => name === existing[index])) fail_("SCHEMA_MISMATCH");
+  return sheet;
+}
+function setupEEEM12() {
+  return withLock_(() => {
+    const book = workbook_(PropertiesService.getScriptProperties());
+    sheet_(book, "Sensor_History", SENSOR_HEADERS, true);
+    sheet_(book, "Alarm_History", ALARM_HEADERS, true);
+    SpreadsheetApp.flush();
+    return { ok: true };
+  });
+}
+function deviceIdentity_(data, now) {
+  return object_(data) && data.device_id === DEVICE_ID && id_(data.boot_id) &&
+    epoch_(data.timestamp_ms) && data.timestamp_ms >= now - RETENTION_MS &&
+    data.timestamp_ms <= now + FUTURE_MS;
+}
+function telemetryRow_(data, record, now) {
+  if (!deviceIdentity_(data, now) || data.protocol_version !== 1 ||
+    !Number.isSafeInteger(data.seq) || data.seq < 0 ||
+    !SENSOR_KEYS.every((key) => data[key] === null || finite_(data[key])) ||
+    !SWITCH_KEYS.every((key) => typeof data[key] === "boolean") ||
+    (data.freq_select !== 50 && data.freq_select !== 60) ||
+    !limit_(data.do_min) || !limit_(data.do_max) || data.do_min >= data.do_max) fail_("INVALID_DATA");
+  return [
+    data.timestamp_ms, now, data.device_id, data.boot_id, record, data.protocol_version, data.seq,
+    ...SENSOR_KEYS.map((key) => data[key] === null ? "" : data[key]),
+    ...SWITCH_KEYS.map((key) => data[key]), data.freq_select, data.do_min, data.do_max,
+  ];
+}
+function escapeText_(value) {
+  return /^[\s\u200b]*[=+\-@]/.test(value) || value.startsWith(TEXT_ESCAPE) ? TEXT_ESCAPE + value : value;
+}
+function readText_(value) {
+  if (typeof value !== "string") return "";
+  return value.startsWith(TEXT_ESCAPE) ? value.slice(1) : value;
+}
+function alarmRow_(data, record, now) {
+  if (!deviceIdentity_(data, now) || !id_(data.alarm_code) ||
+    typeof data.message !== "string" || data.message.length > 500 ||
+    typeof data.active !== "boolean") fail_("INVALID_DATA");
+  return [data.timestamp_ms, data.device_id, data.boot_id, record, data.alarm_code,
+    escapeText_(data.message), data.active];
+}
+function writeDevice_(props, body, now, alarm) {
+  const record = body.record_id;
+  if (!id_(record)) fail_("INVALID_RECORD_ID");
+  const row = alarm ? alarmRow_(body.data, record, now) : telemetryRow_(body.data, record, now);
+  return withLock_(() => {
+    const book = workbook_(props);
+    const sheet = alarm ? sheet_(book, "Alarm_History", ALARM_HEADERS) : sheet_(book, "Sensor_History", SENSOR_HEADERS);
+    const last = sheet.getLastRow();
+    const match = last > 1 && sheet.getRange(2, alarm ? 4 : 5, last - 1, 1)
+      .createTextFinder(record).matchEntireCell(true).matchCase(true).findNext();
+    if (match) {
+      const existing = sheet.getRange(match.getRow(), 1, 1, row.length).getValues()[0];
+      if (!row.every((value, index) => (!alarm && index === 1) || value === existing[index])) {
+        fail_("RECORD_CONFLICT");
+      }
+    } else {
+      sheet.appendRow(row);
+      SpreadsheetApp.flush();
+    }
+    return { ok: true, record_id: record };
+  });
+}
+
+function cachedRead_(key, now, ttl, load) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = "eeem12-v1-" + key + "-" + Math.floor(now / (ttl * 1000));
+  const value = cache.get(cacheKey);
+  if (value) return JSON.parse(value);
+  return withLock_(() => {
+    const current = cache.get(cacheKey);
+    if (current) return JSON.parse(current);
+    const result = load();
+    const serialized = JSON.stringify(result);
+    if (serialized.length <= 30000) cache.put(cacheKey, serialized, ttl);
+    return result;
+  });
+}
+
+function readHistory_(props, seconds, now) {
+  const sheet = sheet_(workbook_(props), "Sensor_History", SENSOR_HEADERS);
+  const count = sheet.getLastRow() - 1;
+  const start = now - seconds * 1000;
+  const points = [];
+  if (count > 0) {
+    const times = sheet.getRange(2, 1, count, 3).getValues();
+    const inScope = ([t, , device]) => device === DEVICE_ID && epoch_(t) && t >= start && t <= now;
+    const first = times.findIndex(inScope);
+    if (first !== -1) {
+      let last = times.length - 1;
+      while (last > first && !inScope(times[last])) last--;
+      const values = sheet.getRange(first + 2, SENSOR_HEADERS.indexOf("do_mg_l") + 1, last - first + 1, 1).getValues();
+      for (let i = first; i <= last; i++) {
+        const t = times[i][0];
+        const v = values[i - first][0];
+        if (inScope(times[i]) && finite_(v)) points.push({ time: t, value: v });
+      }
+    }
+  }
+  return { ok: true, end_ms: now, points: downsample_(points, start, now) };
+}
+function downsample_(points, start, end) {
+  if (points.length <= 480) return points.sort((a, b) => a.time - b.time);
+  const buckets = Array.from({ length: 240 }, () => []);
+  for (const point of points) {
+    const index = Math.min(239, Math.floor((point.time - start) / (end - start) * 240));
+    const bucket = buckets[index];
+    if (!bucket.length) { bucket.push(point, point); continue; }
+    if (point.value < bucket[0].value) bucket[0] = point;
+    if (point.value >= bucket[1].value) bucket[1] = point;
+  }
+  return buckets.flatMap((bucket) => bucket[0] === bucket[1] ? bucket.slice(0, 1) : bucket)
+    .sort((a, b) => a.time - b.time);
+}
+function readAlarms_(props, now) {
+  const sheet = sheet_(workbook_(props), "Alarm_History", ALARM_HEADERS);
+  const count = sheet.getLastRow() - 1;
+  const rows = count > 0 ? sheet.getRange(2, 1, count, ALARM_HEADERS.length).getValues() : [];
+  const alarms = rows
+    .filter(([t, device, boot, , code, message, status]) => device === DEVICE_ID && epoch_(t) &&
+      t >= now - RETENTION_MS && t <= now && id_(boot) && id_(code) &&
+      typeof message === "string" && typeof status === "boolean")
+    .sort((a, b) => b[0] - a[0]).slice(0, 100)
+    .map(([t, , boot, , code, message, status]) => ({
+      timestamp_ms: t, boot_id: boot, alarm_code: code, message: readText_(message), active: status,
+    }));
+  return { ok: true, alarms };
+}
+
+function retentionRanges_(rows, cutoff) {
+  const ranges = [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const [stamp, device] = rows[index];
+    if (device !== DEVICE_ID || !epoch_(stamp) || stamp >= cutoff) continue;
+    const row = index + 2;
+    const previous = ranges[ranges.length - 1];
+    if (previous && previous.start === row + 1) {
+      previous.start = row;
+      previous.count++;
+    } else ranges.push({ start: row, count: 1 });
+  }
+  return ranges;
+}
+function retentionPlan_(sheet, cutoff) {
+  const count = sheet.getLastRow() - 1;
+  const width = sheet.getName() === "Sensor_History" ? 3 : 2;
+  if (!count) return [];
+  const rows = sheet.getRange(2, 1, count, width).getValues();
+  return retentionRanges_(rows.map((row) => [row[0], row[width - 1]]), cutoff);
+}
+function runRetention_(dryRun) {
+  return withLock_(() => {
+    const deadline = Date.now() + 240000;
+    const cutoff = Date.now() - RETENTION_MS;
+    const book = workbook_(PropertiesService.getScriptProperties());
+    const sheets = [
+      sheet_(book, "Sensor_History", SENSOR_HEADERS), sheet_(book, "Alarm_History", ALARM_HEADERS),
+    ];
+    const result = {};
+    for (const sheet of sheets) {
+      const ranges = retentionPlan_(sheet, cutoff);
+      let removed = 0;
+      for (const { start, count } of ranges) {
+        if (Date.now() >= deadline) break;
+        if (!dryRun) sheet.deleteRows(start, count);
+        removed += count;
+      }
+      result[sheet.getName()] = { eligible: ranges.reduce((sum, range) => sum + range.count, 0), removed: dryRun ? 0 : removed };
+    }
+    if (!dryRun) SpreadsheetApp.flush();
+    return { ok: true, dry_run: dryRun, sheets: result };
+  });
+}
+function previewRetentionEEEM12() {
+  const result = runRetention_(true);
+  console.info(JSON.stringify(result));
+  return result;
+}
+function pruneHistoryEEEM12() { return runRetention_(false); }
+function testRetentionEEEM12() {
+  const rows = [[10, DEVICE_ID], [20, DEVICE_ID], [2, DEVICE_ID], [1, "other"], [9, DEVICE_ID],
+    [8, DEVICE_ID], ["7", DEVICE_ID]];
+  const ranges = retentionRanges_(rows, 10);
+  const fakeSheet = [["header"], ...rows.map((row) => row.slice())];
+  for (const { start, count } of ranges) fakeSheet.splice(start - 1, count);
+  const expected = [["header"], rows[0], rows[1], rows[3], rows[6]];
+  if (JSON.stringify(fakeSheet) !== JSON.stringify(expected)) throw new Error("RETENTION_TEST_FAILED");
+  return { ok: true };
+}
+function installRetentionTriggerEEEM12() {
+  testRetentionEEEM12();
+  return withLock_(() => {
+    const existing = ScriptApp.getProjectTriggers().filter((trigger) =>
+      trigger.getHandlerFunction() === RETENTION_HANDLER && trigger.getEventType() === ScriptApp.EventType.CLOCK);
+    if (existing.length) {
+      existing.slice(1).forEach((trigger) => ScriptApp.deleteTrigger(trigger));
+    } else {
+      ScriptApp.newTrigger(RETENTION_HANDLER).timeBased().everyDays(1).atHour(3)
+        .inTimezone("Asia/Bangkok").create();
+    }
+    return { ok: true };
+  });
+}

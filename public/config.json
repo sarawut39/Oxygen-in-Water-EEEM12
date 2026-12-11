@@ -1,0 +1,9 @@
+{
+  "brokerHost": "d173ad09fc944559bf48254f06e28eb0.s1.eu.hivemq.cloud",
+  "mqttWssUrl": "wss://d173ad09fc944559bf48254f06e28eb0.s1.eu.hivemq.cloud:8884/mqtt",
+  "deviceId": "eem12-01",
+  "operatorUsername": "",
+  "appsScriptUrl": "https://script.google.com/macros/s/AKfycbz7r3aA9r8dfilCJI5BoyHDQhiOXYXAOOm6jQA82X16F_0arGPosjFX9FE4K-1alDcu/exec",
+  "syncEnabled": false,
+  "remoteControlEnabled": false
+}

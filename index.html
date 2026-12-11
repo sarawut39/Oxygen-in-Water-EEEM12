@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IoT Course Device</title>
+  </head>
+  <body>
+    <main class="login" id="login">
+      <h1>Oxygen in Water</h1>
+      <p>EEEM12</p>
+      <form id="access-login">
+        <label for="access-code">Access Code</label>
+        <div class="access-code-row">
+          <input id="access-code" type="password" autocomplete="off" required />
+          <button id="access-visibility" type="button" aria-controls="access-code">Show</button>
+        </div>
+        <button id="access-submit" type="submit" disabled>Login</button>
+        <p id="access-error" role="alert" hidden></p>
+      </form>
+    </main>
+    <main id="dashboard" hidden>
+      <header>
+        <div><h1>IoT Course Device</h1></div>
+        <div class="dashboard-session"><button id="dashboard-logout" type="button">Logout</button><span id="logout-status" role="status"></span></div>
+      </header>
+      <div class="device-time">
+        <span>Timezone</span><time id="clock"></time>
+      </div>
+      <section class="overview">
+        <article>
+          <h2>DO</h2>
+          <div class="gauge" id="gauge">
+            <b
+              ><input
+                class="editable"
+                type="text"
+                readonly
+                placeholder="--"
+                id="do"
+                aria-label="DO in mg/L"
+              /><small>mg/L</small></b
+            >
+          </div>
+          <center>0 — 20 mg/L</center>
+        </article>
+        <article>
+          <h2>Chart DO</h2>
+          <div class="chart">
+            <svg viewBox="-32 -4 392 143" role="img" aria-label="DO history in milligrams per liter with time in Asia/Bangkok">
+              <path class="chart-axes" d="M5 6 V114 H355 M1 6 H5 M1 60 H5 M1 114 H5 M5 114 V118 M180 114 V118 M355 114 V118" />
+              <g class="chart-ticks">
+                <text id="axis-do-high" x="0" y="9" text-anchor="end">20</text>
+                <text id="axis-do-mid" x="0" y="63" text-anchor="end">10</text>
+                <text id="axis-do-low" x="0" y="117" text-anchor="end">0</text>
+                <text id="axis-time-start" x="5" y="130"></text>
+                <text id="axis-time-mid" x="180" y="130" text-anchor="middle"></text>
+                <text id="axis-time-end" x="355" y="130" text-anchor="end"></text>
+              </g>
+              <path
+                id="series"
+                stroke="#00b95a"
+                stroke-width="1.5"
+                fill="none"
+              />
+              <circle id="point" r="2.5" fill="#00b95a" visibility="hidden" />
+            </svg>
+            <p id="empty">No data</p>
+          </div>
+          <nav id="periods" aria-label="Chart period"></nav>
+        </article>
+      </section>
+      <section class="metrics" id="metrics" aria-label="Measurements"></section>
+      <article class="control" aria-label="System control">
+        <div class="switch-grid">
+          <div>
+            <span>Off / On</span
+            ><button
+              class="switch system"
+              id="system"
+              disabled
+              aria-label="System Off / On"
+            >
+              —
+            </button>
+          </div>
+          <div>
+            <span>LED Pump</span
+            ><strong
+              class="indicator"
+              id="pump"
+              role="status"
+              data-unknown="true"
+              aria-label="Pump unknown"
+            ></strong>
+          </div>
+          <div>
+            <span>Manual / Auto</span
+            ><button
+              class="switch mode"
+              id="mode"
+              disabled
+              aria-label="Manual / Auto"
+            >
+              —
+            </button>
+          </div>
+          <div>
+            <span>LED Valve</span
+            ><strong
+              class="indicator"
+              id="valve"
+              role="status"
+              data-unknown="true"
+              aria-label="Valve unknown"
+            ></strong>
+          </div>
+        </div>
+        <div class="settings-grid">
+          <div>
+            <span>Off / On VFD Manual</span
+            ><button
+              class="switch manual"
+              id="manual"
+              disabled
+              aria-label="VFD Manual Off / On"
+            >
+              —
+            </button>
+          </div>
+          <div>
+            <span>VFD Manual Hz</span
+            ><button
+              class="switch hz"
+              id="hz"
+              disabled
+              data-frequency="unknown"
+              aria-label="Select 50 or 60 Hz"
+            >
+              —
+            </button>
+          </div>
+        </div>
+        <div class="settings-grid" id="limits"></div>
+      </article>
+      <p id="status" class="entry-note" role="status" data-state="checking">Checking telemetry • Controls disabled</p>
+      <p id="command-status" class="entry-note" role="status" hidden></p>
+      <details id="alarms">
+        <summary>Alarms <span id="active-alarms" role="status"></span></summary>
+        <p id="alarm-status" class="entry-note" role="status"></p>
+        <ul id="alarm-list"></ul>
+      </details>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
