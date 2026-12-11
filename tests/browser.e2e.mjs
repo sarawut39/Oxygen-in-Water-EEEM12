@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
@@ -9,6 +10,7 @@ import { deviceId, fakeCode, identity, telemetry } from "./fixtures.mjs";
 const config = JSON.parse(readFileSync("public/config.json", "utf8"));
 const base = "/Oxygen-in-Water-EEEM12/";
 const prefix = "oxycloud/v1/" + deviceId + "/";
+const fakeMqttPassword = () => " MOCK_EEEM12_MQTT_" + "!".repeat(12) + " ";
 let browser;
 let server;
 let url;
@@ -27,8 +29,10 @@ async function mocked(page, options = {}) {
   const connections = [];
   const requests = [];
   const token = "e".repeat(96);
+  const operatorUsername = config.operatorUsername || "test-operator";
+  let sessionActive = false;
   await page.route("**/config.json", (route) => route.fulfill({ json: {
-    ...config, operatorUsername: "test-operator",
+    ...config, operatorUsername,
     syncEnabled: options.syncEnabled ?? true, remoteControlEnabled: options.remoteControlEnabled ?? true,
   } }));
   await page.route(config.appsScriptUrl, async (route) => {
@@ -40,10 +44,14 @@ async function mocked(page, options = {}) {
     let response = { ok: true };
     const now = await page.evaluate(() => Date.now());
     if (body.action === "login") {
-      response = body.access_code === fakeCode() ?
+      assert.deepEqual(Object.keys(body).sort(), ["access_code", "action"]);
+      assert.notEqual(body.access_code, fakeMqttPassword());
+      sessionActive = body.access_code === fakeCode();
+      response = sessionActive ?
         { ok: true, session_token: token, expires_at_ms: now + 60_000 } :
         { ok: false, error: "AUTH_INVALID" };
-    } else if (body.session_token !== token) response = { ok: false, error: "SESSION_INVALID" };
+    } else if (!sessionActive || body.session_token !== token) response = { ok: false, error: "SESSION_INVALID" };
+    else if (body.action === "logout") sessionActive = false;
     else if (body.action === "history") response = { ok: true, end_ms: now, points: [{ time: now - 1000, value: 6.8 }] };
     else if (body.action === "alarms") response = { ok: true, alarms: [] };
     await route.fulfill({ json: response, headers: { "access-control-allow-origin": "*" } });
@@ -56,9 +64,10 @@ async function mocked(page, options = {}) {
       connection.packets.push(packet.cmd);
       if (packet.cmd === "connect") {
         assert.equal(packet.clean, true);
-        assert.equal(packet.username, "test-operator");
-        assert.equal(packet.password.toString(), fakeCode());
-        ws.send(generate({ cmd: "connack", returnCode: options.denyMqtt ? 5 : 0, sessionPresent: false }));
+        assert.equal(packet.username, operatorUsername);
+        assert.notEqual(packet.password?.toString(), fakeCode());
+        connection.mqttAuthenticated = packet.password?.toString() === fakeMqttPassword();
+        ws.send(generate({ cmd: "connack", returnCode: connection.mqttAuthenticated ? 0 : 4, sessionPresent: false }));
       }
       if (packet.cmd === "subscribe") {
         assert.deepEqual(packet.subscriptions.map((sub) => sub.topic), [
@@ -74,6 +83,9 @@ async function mocked(page, options = {}) {
         assert.equal(packet.qos, 1);
         assert.equal(packet.retain, false);
         const envelope = JSON.parse(packet.payload.toString());
+        const key = createHash("sha256").update(fakeCode(), "utf8").digest();
+        const signature = createHmac("sha256", key).update("oxycloud-command-v1." + envelope.body_b64).digest("hex");
+        assert.equal(envelope.sig, signature);
         connection.commands.push(JSON.parse(Buffer.from(envelope.body_b64, "base64url")));
         ws.send(generate({ cmd: "puback", messageId: packet.messageId }));
       }
@@ -87,12 +99,13 @@ async function mocked(page, options = {}) {
     ws.onMessage((bytes) => decoder.parse(Buffer.from(bytes)));
     ws.onClose(() => { connection.closed = true; });
   });
-  return { connections, requests };
+  return { connections, requests, isSessionActive: () => sessionActive };
 }
 
-async function submitLogin(page, code = fakeCode()) {
+async function submitLogin(page, code = fakeCode(), mqttPassword = fakeMqttPassword()) {
   await page.goto(url);
   await page.getByLabel("Access Code").fill(code);
+  await page.getByLabel("MQTT Password").fill(mqttPassword);
   await page.getByRole("button", { name: "Login" }).click();
 }
 async function publish(connection, name, message, retain = false) {
@@ -110,40 +123,96 @@ async function receives(items, length) {
 
 test("production Pages shell loads local subpath assets at desktop and mobile widths", { timeout: 25_000 }, async () => {
   for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
-    const page = await browser.newPage({ viewport });
-    const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    try {
-      await page.goto(url);
-      await expect(page.getByRole("heading", { name: "Oxygen in Water" })).toBeVisible();
-      await expect(page.getByText("Operator setup is pending", { exact: false })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Login" })).toBeDisabled();
-      await expect(page.locator("#dashboard")).toBeHidden();
-      assert.equal(await page.locator(".login").evaluate((el) => getComputedStyle(el).maxWidth), "380px");
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await page.goto(url + "404.html");
-      assert.equal(await page.getByRole("link").getAttribute("href"), base);
-      assert.deepEqual(errors, []);
-    } finally { await page.close(); }
+    for (const operatorUsername of [config.operatorUsername, config.operatorUsername ? "" : "BLE_Client"]) {
+      const page = await browser.newPage({ viewport });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      try {
+        if (operatorUsername !== config.operatorUsername) {
+          await page.route("**/config.json", (route) => route.fulfill({ json: { ...config, operatorUsername } }));
+        }
+        await page.goto(url);
+        await expect(page.getByRole("heading", { name: "Oxygen in Water" })).toBeVisible();
+        const login = page.getByRole("button", { name: "Login" });
+        const setupPending = page.getByText("Operator setup is pending", { exact: false });
+        if (operatorUsername) {
+          await expect(login).toBeEnabled();
+          await expect(setupPending).toBeHidden();
+        } else {
+          await expect(setupPending).toBeVisible();
+          await expect(login).toBeDisabled();
+        }
+        for (const label of ["Access Code", "MQTT Password"]) {
+          await expect(page.getByLabel(label)).toHaveAttribute("type", "password");
+          await expect(page.getByLabel(label)).toHaveJSProperty("required", true);
+        }
+        await expect(page.locator("#dashboard")).toBeHidden();
+        assert.equal(await page.locator(".login").evaluate((el) => getComputedStyle(el).maxWidth), "380px");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.goto(url + "404.html");
+        assert.equal(await page.getByRole("link").getAttribute("href"), base);
+        assert.deepEqual(errors, []);
+      } finally { await page.close(); }
+    }
   }
 });
 
 test("real browser rejects bad access codes and MQTT authentication and subscription failures", { timeout: 30_000 }, async () => {
-  for (const [options, code, error] of [
-    [{}, "wrong", "Access code rejected"],
-    [{ denyMqtt: true }, fakeCode(), "HiveMQ rejected the operator credentials"],
-    [{ denySubscribe: true }, fakeCode(), "HiveMQ rejected one or more device subscriptions"],
+  for (const [options, code, mqttPassword, error] of [
+    [{}, "wrong", fakeMqttPassword(), "Access code rejected"],
+    [{}, fakeCode(), "wrong", "HiveMQ rejected the operator credentials"],
+    [{ denySubscribe: true }, fakeCode(), fakeMqttPassword(), "HiveMQ rejected one or more device subscriptions"],
   ]) {
     const page = await browser.newPage();
     try {
       const fixture = await mocked(page, options);
-      await submitLogin(page, code);
+      await submitLogin(page, code, mqttPassword);
       await expect(page.getByRole("alert")).toContainText(error);
       await expect(page.locator("#dashboard")).toBeHidden();
-      if (code === fakeCode()) await expect.poll(() => fixture.requests.includes("logout")).toBe(true);
-      else assert.equal(fixture.connections.length, 0);
+      await expect(page.getByLabel("Access Code")).toHaveValue("");
+      await expect(page.getByLabel("MQTT Password")).toHaveValue("");
+      if (code === fakeCode()) {
+        await expect.poll(() => fixture.requests).toEqual(["login", "logout"]);
+        await expect.poll(fixture.isSessionActive).toBe(false);
+        await expect.poll(() => fixture.connections[0].closed).toBe(true);
+      } else {
+        assert.deepEqual(fixture.requests, ["login"]);
+        assert.equal(fixture.connections.length, 0);
+      }
     } finally { await page.close(); }
   }
+});
+
+test("distinct credentials authenticate and only the MQTT password persists for reconnect until logout", { timeout: 25_000 }, async () => {
+  const page = await browser.newPage();
+  await page.clock.install();
+  try {
+    const { connections, requests, isSessionActive } = await mocked(page, { syncEnabled: false, remoteControlEnabled: false });
+    await submitLogin(page);
+    await expect(page.locator("#dashboard")).toBeVisible();
+    await expect(page.getByLabel("Access Code")).toHaveValue("");
+    await expect(page.getByLabel("MQTT Password")).toHaveValue("");
+    assert.ok(connections[0].mqttAuthenticated);
+    assert.ok(isSessionActive());
+
+    connections[0].ws.close();
+    await expect(page.locator("#status")).toContainText("Offline");
+    await page.clock.fastForward(2000);
+    await expect.poll(() => connections[1]?.ready).toBe(true);
+    assert.ok(connections[1].mqttAuthenticated);
+    assert.equal(requests.filter((action) => action === "login").length, 1);
+
+    connections[1].ws.close();
+    await expect(page.locator("#status")).toContainText("Offline");
+    await page.getByRole("button", { name: "Logout" }).click();
+    await expect(page.getByRole("button", { name: "Login" })).toBeEnabled();
+    await expect.poll(isSessionActive).toBe(false);
+    await expect(page.getByLabel("Access Code")).toHaveValue("");
+    await expect(page.getByLabel("MQTT Password")).toHaveValue("");
+    await page.clock.fastForward(15_000);
+    assert.equal(connections.length, 2);
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, location.search]), [0, 0, ""]);
+  } finally { await page.close(); }
 });
 
 test("mobile dashboard displays genuine packets and chart, masks remote writes in read-only mode", { timeout: 25_000 }, async () => {
@@ -181,7 +250,7 @@ test("desktop dashboard checks VFD, rejects mismatched ACK, prioritizes STOP, ti
     localStorage.setItem("debug", "*");
   });
   page.on("console", (message) => {
-    if (message.text().includes(fakeCode())) leaked.push(message.type());
+    if ([fakeCode(), fakeMqttPassword().trim()].some((secret) => message.text().includes(secret))) leaked.push(message.type());
   });
   page.on("pageerror", (error) => errors.push(error.message));
   try {

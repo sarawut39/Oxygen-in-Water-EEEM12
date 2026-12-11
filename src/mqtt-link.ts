@@ -7,7 +7,7 @@ type Incoming = { name: TopicName; data: unknown; retained: boolean };
 
 export class MqttLink {
   private client: MqttClient | null = null;
-  private password: string | null = null;
+  private mqttPassword: string | null = null;
   private ready = false;
   private established = false;
   private retryMs = 1000;
@@ -25,8 +25,8 @@ export class MqttLink {
     this.subscriptions = topicNames.map((name) => topic(config.deviceId, name));
   }
 
-  open(password: string) {
-    this.password = password;
+  open(mqttPassword: string) {
+    this.mqttPassword = mqttPassword;
     return new Promise<void>((resolve, reject) => {
       this.initial = { resolve, reject };
       this.connect();
@@ -34,7 +34,7 @@ export class MqttLink {
   }
 
   private connect() {
-    const password = this.password;
+    const password = this.mqttPassword;
     if (password === null) return;
     let client: MqttClient;
     try {
@@ -72,6 +72,8 @@ export class MqttLink {
     });
     client.once("connect", () => {
       if (this.client !== client) return;
+      // A reconnect uses a new client and the password held by this link.
+      delete client.options.password;
       client.subscribe(this.subscriptions, { qos: 1 }, (error, grants) => {
         if (this.client !== client) return;
         if (error || !grants || grants.length !== this.subscriptions.length ||
@@ -142,15 +144,15 @@ export class MqttLink {
     this.linkChanged(false);
     this.initial?.reject(new Error(code));
     this.initial = undefined;
-    if (this.established && this.password !== null && code === "MQTT_UNAVAILABLE") {
+    if (this.established && this.mqttPassword !== null && code === "MQTT_UNAVAILABLE") {
       const wait = this.retryMs + Math.floor(Math.random() * 400);
       this.retryTimer = setTimeout(() => this.connect(), wait);
       this.retryMs = Math.min(this.retryMs * 2, 30_000);
-    } else this.password = null;
+    } else this.mqttPassword = null;
   }
 
   close() {
-    this.password = null;
+    this.mqttPassword = null;
     this.established = false;
     clearTimeout(this.retryTimer);
     this.initial?.reject(new Error("MQTT_UNAVAILABLE"));
