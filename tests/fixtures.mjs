@@ -1,5 +1,7 @@
 export const deviceId = "eem12-01";
 export const fakeCode = () => "MOCK_EEEM12_" + "a".repeat(42);
+export const fakeWebsitePassword = () => "Web!".repeat(2);
+export const fakeMqttPassword = () => " MOCK_EEEM12_MQTT_" + "!".repeat(12) + " ";
 export const fakeDeviceToken = () => "AUTHENTICATION_TEST_ONLY_" + "z".repeat(42);
 export function identity(now, boot = "boot-a") {
   return { protocol_version: 1, device_id: deviceId, boot_id: boot, timestamp_ms: now };

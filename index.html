@@ -10,13 +10,11 @@
       <h1>Oxygen in Water</h1>
       <p>EEEM12</p>
       <form id="access-login" autocomplete="off">
-        <label for="access-code">Access Code</label>
+        <label for="website-password">Password</label>
         <div class="access-code-row">
-          <input id="access-code" type="password" autocomplete="off" required />
-          <button id="access-visibility" type="button" aria-controls="access-code">Show</button>
+          <input id="website-password" type="password" autocomplete="off" minlength="8" maxlength="256" pattern=".{8,128}" title="Use 8 to 128 characters" required />
+          <button id="access-visibility" type="button" aria-controls="website-password">Show</button>
         </div>
-        <label for="mqtt-password">MQTT Password</label>
-        <input id="mqtt-password" type="password" autocomplete="off" required />
         <button id="access-submit" type="submit" disabled>Login</button>
         <p id="access-error" role="alert" hidden></p>
       </form>

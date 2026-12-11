@@ -2,36 +2,43 @@
 
 ใช้ Spreadsheet **Oxygen in Water EEEM12** เดิมและโปรเจกต์ Apps Script **Oxygen EEEM12 API** เดิม เปิดจาก Spreadsheet ผ่าน **Extensions → Apps Script** เก็บสิทธิ์เข้าถึง Spreadsheet เป็น **Restricted**. [Spreadsheet เดิม](https://docs.google.com/spreadsheets/d/16-BkS6BD0vr0DZSSJCkdICZz3aNz9-LvxzHchlqC4KY/edit)
 
-## อัปเดต Code.gs และ Script Properties
+## ติดตั้ง Login แบบ Password ช่องเดียว
 
-1. เก็บสำเนา `Code.gs` และ manifest ปัจจุบันในที่ส่วนตัว จากนั้นเปิด `Code.gs` เดิมใน Apps Script แล้ววางเนื้อหาจาก `google-apps-script/Code.gs` ทั้งไฟล์
-2. เปิด **Project Settings → Show "appsscript.json" manifest file in editor** แล้ววางเนื้อหาจาก `google-apps-script/appsscript.json` ใช้ V8 และ timezone `Asia/Bangkok`
-3. ไปที่ **Project Settings → Script properties** เก็บ `SPREADSHEET_ID` เดิมไว้ ให้ตรงกับ `16-BkS6BD0vr0DZSSJCkdICZz3aNz9-LvxzHchlqC4KY` เพิ่ม `ACCESS_CODE_VERIFIER` และ `DEVICE_TOKEN_HASH` ตามวิธีด้านล่าง ระบบสร้างข้อมูล session และ rate limit เองเมื่อใช้งาน
-4. เลือก `setupEEEM12` แล้วกด **Run** และอนุมัติ Google scopes ของบัญชีเจ้าของ สคริปต์ตรวจชื่อชีตและ headers ตามลำดับเดิม เมื่อพบ headers คนละแบบ ให้หยุดและตรวจชื่อคอลัมน์ก่อนดำเนินการ
+1. เก็บสำเนา `Code.gs` ปัจจุบันไว้เป็นการส่วนตัว แล้วแทนที่ด้วย `google-apps-script/Code.gs` ใน Apps Script โปรเจกต์เดิม
+2. ใน Editor ใช้ **+ → Script** สร้างไฟล์ชื่อ `PasswordKdf` แล้ววางเนื้อหาทั้งหมดจาก `google-apps-script/PasswordKdf.gs` ไฟล์นี้มี PBKDF2 สำหรับ V8 พร้อมใบอนุญาต MIT ใช้ `appsscript.json` และ timezone `Asia/Bangkok` เดิม
+3. ไปที่ **Project Settings → Script properties** แล้วตั้งค่าตามตาราง
+4. อัปเดต Apps Script deployment เดิมเป็นเวอร์ชันใหม่ จากนั้นเผยแพร่หน้า Pages รุ่นเดียวกันตาม [คู่มือ GitHub Pages](GITHUB_PAGES_INSTALLATION.md) เมื่อเปลี่ยนรุ่น ผู้ใช้ต้อง Login ใหม่เพราะ session รุ่นนี้ใช้ `EEEM12_SESSIONS_V2` เตรียมอัปเดตทั้งสองฝั่งในช่วงเดียวกัน เพราะหน้า Login เดิมส่งฟิลด์ `access_code` ส่วนรุ่นนี้ส่ง `password`
 
-### สร้างค่าลับ
+| Script Property | วิธีตั้งค่า |
+| --- | --- |
+| `WEBSITE_PASSWORD_VERIFIER` | เพิ่มผล PBKDF2 จากขั้นตอนด้านล่าง ใช้ Password เว็บไซต์ที่ผู้ใช้ตั้งเอง 8–128 ตัวอักษร |
+| `MQTT_PASSWORD` | เพิ่มรหัสผ่านปัจจุบันของบัญชี `BLE_Client` ตามตัวอักษรเดิมใน broker |
+| `REMOTE_CONTROL_ENABLED` | ตั้งเป็น `false` หรือเว้นไว้สำหรับรุ่นนี้ |
+| `REMOTE_CONTROL_SAFETY_ACCEPTED` | ตั้งเป็น `false` หรือเว้นไว้ จนกว่าจะมีผลยืนยัน Hardware Safety Acceptance |
+| `COMMAND_SIGNING_KEY_HEX` | เว้นไว้สำหรับรุ่นนี้ หากต้องเปิด Remote Control ในอนาคต ให้ใช้เลขฐาน 16 ตัวพิมพ์เล็ก 64 ตัวของ SHA-256 ที่ตรงกับกุญแจ ESP32 ตามรายละเอียดด้านล่าง |
+| `SPREADSHEET_ID`, `DEVICE_TOKEN_HASH` | ใช้ค่าเดิมของ Spreadsheet และ ESP32 |
+| `ACCESS_CODE_VERIFIER` | เป็น property ของ Login รุ่นก่อน เก็บไว้ได้ระหว่างช่วง rollback หลังยืนยันการย้ายรุ่นแล้วจึงนำออก |
 
-ใช้ password manager ที่มีตัวสร้างแบบสุ่มเชิงเข้ารหัส สร้างเลขฐาน 16 สุ่มยาว 64 ตัวอักษรสองค่าที่แยกกัน เก็บค่าหนึ่งเป็น **Access Code** สำหรับ Google API และการลงนามคำสั่ง อีกค่าเป็น Device Token สำหรับ ESP32 ส่ง Google API หน้า Login รับรหัสของ broker แยกในช่อง **MQTT Password**
+Apps Script จัดการ `EEEM12_SESSIONS_V2` และ `EEEM12_LOGIN_LIMIT_V1` เอง เก็บค่าในตารางไว้ใน Script Properties ของโปรเจกต์เดิมเท่านั้น
 
-ใช้ Python ในเครื่องโดยกรอกผ่าน prompt แบบซ่อนตัวอักษร ตัวอย่างแสดงเพียงค่าที่ใช้ใส่ Script Properties
+### คำนวณ verifier สำหรับ Password เว็บไซต์
+
+รัน Python ในเครื่องแล้วกรอก Password เว็บไซต์ผ่าน prompt แบบซ่อนตัวอักษร โปรแกรมแสดงเฉพาะ verifier ที่จะวางใน `WEBSITE_PASSWORD_VERIFIER` ใช้ PBKDF2-HMAC-SHA-256 จำนวน 600,000 รอบและ salt สุ่ม 16 ไบต์. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
 ```python
 from getpass import getpass
-from hashlib import sha256
+from hashlib import pbkdf2_hmac
+from secrets import token_bytes
 
-access = getpass("Operator access code: ").encode("utf-8")
-device = getpass("Device token: ").encode("utf-8")
-assert len(access) == len(device) == 64
-assert all(c in b"0123456789abcdefABCDEF" for c in access + device)
-assert access != device
-
-verifier = sha256(b"oxycloud-access-verifier-v1." + access).hexdigest()
-device_hash = sha256(device).hexdigest()
-print("ACCESS_CODE_VERIFIER", verifier)
-print("DEVICE_TOKEN_HASH", device_hash)
+password = getpass("Website password: ")
+if not 8 <= len(password) <= 128 or any(ch in password for ch in "\0\r\n"):
+    raise SystemExit("Use 8 to 128 characters without line breaks.")
+salt = token_bytes(16)
+digest = pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600_000)
+print(f"pbkdf2-sha256$600000${salt.hex()}${digest.hex()}")
 ```
 
-ตั้ง `COMMAND_SIGNING_KEY` ฝั่ง ESP32 เป็น **Operator Access Code ต้นฉบับ** ตามตัวอักษรที่ผู้ใช้กรอกในหน้าเว็บ Firmware ทำ SHA-256 กับข้อความ UTF-8 นี้ภายในหนึ่งครั้งเพื่อได้กุญแจ HMAC ขนาด 32 ไบต์ จึงห้าม provision ค่า SHA-256 ที่คำนวณไว้แล้ว ไม่ว่าจะอยู่ในรูปไบต์ดิบหรือ hex และห้ามใช้ `ACCESS_CODE_VERIFIER` แทน เก็บค่าต้นฉบับผ่านช่องทาง provision สำหรับ secret ของ ESP32 โดยแยกจาก credential ของ Device MQTT และ token สำหรับ Google API ใช้ค่าตัวอย่างเฉพาะในการทดสอบ ห้ามวางค่าจริงใน source, build, terminal history, Git, แชต หรือ error logs
+สำหรับการติดตั้งปัจจุบันให้เปิดใช้งานแบบ read-only หากเปิด Remote Control ในอนาคตหลังผ่าน ACL, Protocol และ Hardware Safety Acceptance ให้ใช้ secret แบบ entropy สูงตัวเดิมที่ ESP32 เก็บเป็น `COMMAND_SIGNING_KEY` คำนวณ SHA-256 ของข้อความ UTF-8 นั้นหนึ่งครั้ง แล้วเก็บ digest ในรูป hex ภายใต้ `COMMAND_SIGNING_KEY_HEX` ฝั่ง Apps Script เบราว์เซอร์ใช้ไบต์ของ digest เป็นกุญแจ HMAC โดยตรง ส่วน ESP32 ยังคำนวณจาก secret เดิมของเครื่อง ห้ามใช้ Password เว็บไซต์หรือค่า verifier เป็น Signing Key
 
 ## Deploy เวอร์ชันใหม่โดยรักษา URL
 
@@ -41,16 +48,17 @@ print("DEVICE_TOKEN_HASH", device_hash)
 
 | POST action | ฟิลด์หลัง `action` | การตรวจสอบ |
 | --- | --- | --- |
-| `login` | `access_code` | รหัสถูกคืน `session_token` และ `expires_at_ms`; รหัสผิดได้ `AUTH_INVALID` |
+| `login` | `password` | รหัสถูกคืน `session_token`, `expires_at_ms`, `mqtt_password` และ `command_authorized` ผ่าน HTTPS โปรแกรมคืน `AUTH_INVALID` เมื่อรหัสผิด |
 | `session`, `logout` | `session_token` | ตรวจ session และยกเลิกฝั่งเซิร์ฟเวอร์เมื่อ logout |
+| `command-key` | `session_token` | คืน `command_signing_key_hex` เฉพาะ session ที่ได้รับอนุญาตตอน Login และขณะที่ Remote Control กับ Safety Acceptance ฝั่งเซิร์ฟเวอร์เป็น `true` |
 | `history` | `session_token`, `seconds` | รับ 600, 3600, 43200, 86400, 604800 หรือ 2592000 คืน `end_ms` และจุด `{time,value}` สูงสุด 480 |
 | `alarms` | `session_token` | คืนรายการ alarm ล่าสุดไม่เกิน 100 รายการในช่วง 30 วัน |
 | `device-telemetry` | `device_token`, `record_id`, `data` | `data` คือ snapshot v1, ค่าที่อ่านไม่ได้เป็น `null` |
 | `device-alarm` | `device_token`, `record_id`, `data` | `data` มี `timestamp_ms`, `device_id`, `boot_id`, `alarm_code`, `message`, `active` แบบ boolean |
 
-หลัง deployment ใหม่ เปิดหน้า GitHub Pages ในเบราว์เซอร์จริงและตรวจว่า HTTPS redirect คืน JSON ที่เบราว์เซอร์อ่านได้ ทดสอบ access code ผิดและถูก การโหลดกราฟ การ logout และการอ่านซ้ำด้วย session ที่หมดอายุ ตรวจคำขอที่ไม่มี session ให้ได้ `SESSION_INVALID` โดยไม่มีข้อมูลกลับมา. [GitHub Pages เป้าหมาย](https://sarawut39.github.io/Oxygen-in-Water-EEEM12/)
+หลัง deployment ใหม่ เปิดหน้า GitHub Pages ในเบราว์เซอร์จริง ทดสอบ Password ผิดและถูก การรับ telemetry ผ่าน MQTT การโหลดกราฟ การ Logout และการอ่านซ้ำด้วย session ที่หมดอายุ ตรวจคำขอที่ไม่มี session ให้ได้ `SESSION_INVALID` และตรวจว่า `command-key` คืน `COMMAND_FORBIDDEN` เมื่อใช้ session แบบ read-only. [GitHub Pages เป้าหมาย](https://sarawut39.github.io/Oxygen-in-Water-EEEM12/)
 
-หากยังพบ Google Sign-in/401 ให้ตรวจว่าแก้ version ใน deployment เดิมและเลือก Anyone สำเร็จ หากเว็บแอปแบบ Anyone คืน JSON ให้ ESP32 แต่เบราว์เซอร์ยังติด CORS ทางเลือกคือ relay HTTPS แบบ allowlist ของ Pages origin ที่ส่งต่อ POST และคงการตรวจ Access Code/session ใน Apps Script ต้องทดสอบก่อนเลือกผู้ให้บริการและตรวจว่าอยู่ในโควตาฟรี เก็บ Spreadsheet เป็น Restricted และให้เบราว์เซอร์อ่านผล JSON จริง
+หากยังพบ Google Sign-in/401 ให้ตรวจว่าแก้ version ใน deployment เดิมและเลือก Anyone สำเร็จ หากเว็บแอปแบบ Anyone คืน JSON ให้ ESP32 แต่เบราว์เซอร์ยังติด CORS ทางเลือกคือ relay HTTPS แบบ allowlist ของ Pages origin ที่ส่งต่อ POST และคงการตรวจ Password และ session ใน Apps Script ต้องทดสอบก่อนเลือกผู้ให้บริการและตรวจว่าอยู่ในโควตาฟรี เก็บ Spreadsheet เป็น Restricted และให้เบราว์เซอร์อ่านผล JSON จริง
 
 ## ทดสอบการเขียนและ Retention
 

@@ -5,7 +5,9 @@ export type HistoryAlarm = {
   timestamp_ms: number; boot_id: string; alarm_code: string; message: string; active: boolean;
 };
 export type Session = { token: string; expiresAt: number };
+type LoginResult = { session: Session; mqttPassword: string; commandAuthorized: boolean };
 export const sessionError = "SESSION_INVALID";
+const commandForbidden = "COMMAND_FORBIDDEN";
 
 export class HistoryApi {
   constructor(private readonly url: string) {}
@@ -28,21 +30,42 @@ export class HistoryApi {
     const result: unknown = await response.json();
     if (!isObject(result)) throw new Error("HISTORY_UNAVAILABLE");
     if (result.ok === true) return result;
-    if (result.error === sessionError || result.error === "AUTH_INVALID" || result.error === "RATE_LIMITED") {
+    if (result.error === sessionError || result.error === commandForbidden ||
+      result.error === "AUTH_INVALID" || result.error === "RATE_LIMITED") {
       throw new Error(result.error);
     }
     throw new Error("HISTORY_UNAVAILABLE");
   }
 
-  async login(accessCode: string): Promise<Session> {
-    const data = await this.post({ action: "login", access_code: accessCode });
+  async login(password: string): Promise<LoginResult> {
+    const data = await this.post({ action: "login", password });
     if (typeof data.session_token !== "string" || !/^[a-f0-9]{96}$/.test(data.session_token) ||
-      !epoch(data.expires_at_ms) || data.expires_at_ms <= Date.now()) throw new Error("HISTORY_UNAVAILABLE");
-    return { token: data.session_token, expiresAt: data.expires_at_ms };
+      !epoch(data.expires_at_ms) || data.expires_at_ms <= Date.now() ||
+      typeof data.mqtt_password !== "string" || !data.mqtt_password ||
+      typeof data.command_authorized !== "boolean") throw new Error("HISTORY_UNAVAILABLE");
+    return {
+      session: { token: data.session_token, expiresAt: data.expires_at_ms },
+      mqttPassword: data.mqtt_password,
+      commandAuthorized: data.command_authorized,
+    };
+  }
+
+  async commandKey(token: string) {
+    try {
+      const data = await this.post({ action: "command-key", session_token: token });
+      if (typeof data.command_signing_key_hex !== "string" || !/^[a-f0-9]{64}$/.test(data.command_signing_key_hex)) {
+        throw new Error("HISTORY_UNAVAILABLE");
+      }
+      return data.command_signing_key_hex;
+    } catch (error) {
+      if (error instanceof Error && error.message === commandForbidden) return null;
+      throw error;
+    }
   }
 
   async verify(token: string) {
-    await this.post({ action: "session", session_token: token });
+    const data = await this.post({ action: "session", session_token: token });
+    return data.command_authorized === true;
   }
 
   async logout(token: string, keepalive = false) {

@@ -33,9 +33,9 @@ While signed in and visible, the browser sends `{"protocol_version":1,"device_id
 
 ## Command and ACK
 
-`body_b64` encodes the exact UTF-8 command body bytes in Base64URL without padding. The body has `protocol_version`, UUID v4 `command_id`, `device_id`, the current `boot_id`, `issued_at_ms`, `expires_at_ms`, `type` and `payload`. Lifetime is 10 seconds. The envelope's `sig` is lowercase hex HMAC-SHA256 of the UTF-8 string `oxycloud-command-v1.` concatenated with `body_b64`. The HMAC key is the **32 raw SHA-256 bytes** of the operator access code. Browser Web Crypto and an independent Node implementation are compared in the tests. Verify on the ESP32 with the same bytes and a test-only key before installing a live key.
+`body_b64` encodes the exact UTF-8 command body bytes in Base64URL without padding. The body has `protocol_version`, UUID v4 `command_id`, `device_id`, the current `boot_id`, `issued_at_ms`, `expires_at_ms`, `type` and `payload`. Lifetime is 10 seconds. The envelope's `sig` is lowercase hex HMAC-SHA256 of the UTF-8 string `oxycloud-command-v1.` concatenated with `body_b64`. The HMAC key is the **32 raw SHA-256 bytes** of the high-entropy secret already provisioned in the ESP32. Browser Web Crypto and an independent Node implementation are compared in the tests. Verify on the ESP32 with the same bytes and a test-only key before permitting remote commands.
 
-Provision the original operator access code as `COMMAND_SIGNING_KEY` on the ESP32. The firmware derives the raw HMAC key by hashing those UTF-8 bytes once. Do not provision the derived digest or the Apps Script verifier as `COMMAND_SIGNING_KEY`.
+The ESP32 derives the raw HMAC key by hashing its existing `COMMAND_SIGNING_KEY` UTF-8 value once. Apps Script can release that same digest as hex through `command-key` to sessions authorized at login when Remote Control and Safety Acceptance are both enabled on the server. The browser imports the digest directly into Web Crypto. Website Password is used solely for website authentication.
 
 | Type | Payload | Guard |
 | --- | --- | --- |

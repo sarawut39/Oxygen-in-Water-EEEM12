@@ -58,7 +58,7 @@ curl.exe -fL https://sarawut39.github.io/Oxygen-in-Water-EEEM12/
 
 ## Public config และเปิดใช้งานจริง
 
-`public/config.json` กำหนด `brokerHost`, `mqttWssUrl`, `deviceId`, `operatorUsername`, `appsScriptUrl`, `syncEnabled` และ `remoteControlEnabled` ใส่เฉพาะ MQTT username ที่อนุญาตให้เผยแพร่ใน config ผู้ใช้กรอก **Access Code** สำหรับ Google API และการลงนามคำสั่ง และกรอก **MQTT Password** ของบัญชีที่ระบุใน `operatorUsername` สำหรับเชื่อมต่อ broker หน้าเว็บเก็บ MQTT Password ในหน่วยความจำของแท็บเพื่อ reconnect และล้างเมื่อ Logout ใช้ไฟล์นี้เปลี่ยน broker และ WSS path ได้ โดยคง `deviceId` ให้ตรงกับ firmware และ backend
+`public/config.json` กำหนด `brokerHost`, `mqttWssUrl`, `deviceId`, `operatorUsername`, `appsScriptUrl`, `syncEnabled` และ `remoteControlEnabled` รุ่นนี้ใช้ `BLE_Client` และปิดทั้ง sync และ remote control ผู้ใช้กรอก **Password** ของเว็บไซต์ช่องเดียว Apps Script ส่งรหัส MQTT ผ่าน HTTPS หลัง Login สำเร็จ หน้าเว็บถือรหัส MQTT ในหน่วยความจำของแท็บเพื่อ reconnect และล้างเมื่อ Logout ตั้ง Script Properties และอัปเดต Apps Script deployment เดิมก่อนเผยแพร่หน้า Login รุ่นนี้. [คู่มือ Google Sheets](GOOGLE_SHEETS_INSTALLATION.md)
 
 ชุดนี้เผยแพร่เป็นหน้า Login ได้ก่อนเตรียม credentials โดยมี operator username ว่างและปิดทั้ง sync และ remote control เมื่อมี operator แบบ read-only ที่ผ่านการตรวจสิทธิ์แล้ว สามารถเปิดดู dashboard โดยคง flags ไว้เป็น `false` การเปิด sync ต้องยืนยันสิทธิ์ publish เฉพาะ topic ตาม protocol ก่อน การเปิด remote control ต้องได้ผลผ่านจริงจาก ACL, firmware protocol และ Hardware Safety Acceptance
 

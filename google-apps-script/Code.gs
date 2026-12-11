@@ -16,7 +16,7 @@ const SENSOR_HEADERS = [
 ];
 const ALARM_HEADERS = ["timestamp_ms", "device_id", "boot_id", "alarm_id", "alarm_code", "message", "status"];
 const HISTORY_PERIODS = [600, 3600, 43200, 86400, 604800, 2592000];
-const SESSION_PROPERTY = "EEEM12_SESSIONS_V1";
+const SESSION_PROPERTY = "EEEM12_SESSIONS_V2";
 const THROTTLE_PROPERTY = "EEEM12_LOGIN_LIMIT_V1";
 const RETENTION_HANDLER = "pruneHistoryEEEM12";
 const TEXT_ESCAPE = "\u200b";
@@ -31,15 +31,24 @@ function doPost(e) {
     const props = PropertiesService.getScriptProperties();
     const now = Date.now();
     const action = body.action;
-    if (action === "login") return json_(login_(props, body.access_code, now));
+    if (action === "login") return json_(login_(props, body.password, now));
     if (action === "device-telemetry" || action === "device-alarm") {
       requireDevice_(props, body.device_token);
       return json_(writeDevice_(props, body, now, action === "device-alarm"));
     }
     if (action === "logout") return json_(logout_(props, body.session_token, now));
+    if (action === "command-key") return json_(withLock_(() => {
+      const session = requireSession_(props, body.session_token, Date.now());
+      const key = session.commandAuthorized ? getCommandKey_(props) : null;
+      if (key === null) fail_("COMMAND_FORBIDDEN");
+      return { ok: true, command_signing_key_hex: key };
+    }));
     if (action === "session" || action === "history" || action === "alarms") {
       const session = requireSession_(props, body.session_token, now);
-      if (action === "session") return json_({ ok: true, expires_at_ms: session.expiry });
+      if (action === "session") return json_({
+        ok: true, expires_at_ms: session.expiry,
+        command_authorized: session.commandAuthorized && getCommandKey_(props) !== null,
+      });
       if (action === "history") {
         if (!HISTORY_PERIODS.includes(body.seconds)) fail_("INVALID_PERIOD");
         return json_(cachedRead_("history-" + body.seconds, now, 45, () => readHistory_(props, body.seconds, now)));
@@ -91,6 +100,24 @@ function credential_(value) {
   return typeof value === "string" && value.length >= 32 && value.length <= 128 &&
     /^[\x21-\x7e]+$/.test(value);
 }
+function websitePassword_(value) {
+  if (typeof value !== "string" || value.length > 256 || /[\0\r\n\uD800-\uDFFF]/u.test(value)) return false;
+  const length = [...value].length;
+  return length >= 8 && length <= 128;
+}
+function verifyWebsitePassword_(password, saltHex, expected) {
+  const salt = Uint8Array.from(saltHex.match(/../g), (byte) => parseInt(byte, 16));
+  const passwordBytes = Uint8Array.from(Utilities.newBlob(password).getBytes());
+  let derived;
+  try {
+    derived = eeem12PasswordKdf_.derive(passwordBytes, salt);
+    const hex = Array.from(derived, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return equalDigest_(hex, expected);
+  } finally {
+    passwordBytes.fill(0);
+    if (derived) derived.fill(0);
+  }
+}
 function withLock_(work) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(3000)) fail_("BUSY");
@@ -102,36 +129,65 @@ function getState_(props, name) {
 }
 function cleanSessions_(sessions, now) {
   for (const key of Object.keys(sessions)) {
-    if (!epoch_(sessions[key]) || sessions[key] <= now) delete sessions[key];
+    if (!validSession_(sessions[key], now)) delete sessions[key];
   }
   return sessions;
 }
-function login_(props, code, now) {
-  return withLock_(() => {
-    const verifier = verifier_(props, "ACCESS_CODE_VERIFIER");
+function validSession_(session, now) {
+  return object_(session) && epoch_(session.expiry) && session.expiry > now &&
+    typeof session.commandAuthorized === "boolean";
+}
+function getCommandKey_(props) {
+  if (props.getProperty("REMOTE_CONTROL_ENABLED") !== "true" ||
+      props.getProperty("REMOTE_CONTROL_SAFETY_ACCEPTED") !== "true") return null;
+  const key = props.getProperty("COMMAND_SIGNING_KEY_HEX");
+  return /^[a-f0-9]{64}$/.test(key || "") ? key : null;
+}
+function login_(props, password, now) {
+  const verifier = props.getProperty("WEBSITE_PASSWORD_VERIFIER");
+  const parts = /^pbkdf2-sha256\$600000\$([a-f0-9]{32})\$([a-f0-9]{64})$/.exec(verifier || "");
+  if (!parts) fail_("UNCONFIGURED");
+
+  // Reserve a rate-limit slot before deriving the password, without holding the lock during PBKDF2.
+  const windowUntil = withLock_(() => {
     const prior = getState_(props, THROTTLE_PROPERTY);
     const window = prior.until > now ? prior : { until: now + LOGIN_WINDOW_MS, failures: 0 };
     if (window.failures >= 12) fail_("RATE_LIMITED");
-    if (!credential_(code) || !equalDigest_(verifier, digest_("oxycloud-access-verifier-v1." + code))) {
-      window.failures++;
+    window.failures++;
+    props.setProperty(THROTTLE_PROPERTY, JSON.stringify(window));
+    return window.until;
+  });
+  if (!websitePassword_(password) || !verifyWebsitePassword_(password, parts[1], parts[2])) fail_("AUTH_INVALID");
+
+  return withLock_(() => {
+    if (props.getProperty("WEBSITE_PASSWORD_VERIFIER") !== verifier) fail_("AUTH_INVALID");
+    const window = getState_(props, THROTTLE_PROPERTY);
+    if (window.until === windowUntil && window.failures > 0) {
+      window.failures--;
       props.setProperty(THROTTLE_PROPERTY, JSON.stringify(window));
-      fail_("AUTH_INVALID");
     }
-    const sessions = cleanSessions_(getState_(props, SESSION_PROPERTY), now);
+    const mqttPassword = props.getProperty("MQTT_PASSWORD");
+    if (!mqttPassword) fail_("UNCONFIGURED");
+    const issuedAt = Date.now();
+    const sessions = cleanSessions_(getState_(props, SESSION_PROPERTY), issuedAt);
     if (Object.keys(sessions).length >= SESSION_LIMIT) fail_("RATE_LIMITED");
     const token = [Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid()].join("").replace(/-/g, "");
-    const expiry = now + SESSION_MS;
-    sessions[digest_("oxycloud-session-v1." + token)] = expiry;
+    const expiry = issuedAt + SESSION_MS;
+    const commandAuthorized = getCommandKey_(props) !== null;
+    sessions[digest_("oxycloud-session-v2." + token)] = { expiry, commandAuthorized };
     props.setProperty(SESSION_PROPERTY, JSON.stringify(sessions));
-    return { ok: true, session_token: token, expires_at_ms: expiry };
+    return {
+      ok: true, session_token: token, expires_at_ms: expiry, mqtt_password: mqttPassword,
+      command_authorized: commandAuthorized,
+    };
   });
 }
 function requireSession_(props, token, now) {
   if (typeof token !== "string" || !/^[0-9a-f]{96}$/.test(token)) fail_("SESSION_INVALID");
-  const key = digest_("oxycloud-session-v1." + token);
-  const expiry = getState_(props, SESSION_PROPERTY)[key];
-  if (!epoch_(expiry) || expiry <= now) fail_("SESSION_INVALID");
-  return { key, expiry };
+  const key = digest_("oxycloud-session-v2." + token);
+  const session = getState_(props, SESSION_PROPERTY)[key];
+  if (!validSession_(session, now)) fail_("SESSION_INVALID");
+  return { key, ...session };
 }
 function logout_(props, token, now) {
   return withLock_(() => {

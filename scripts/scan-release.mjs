@@ -8,7 +8,7 @@ const sourceRoots = [
   "MQTT_PROTOCOL_V1.md", "GITHUB_PAGES_INSTALLATION.md", "GOOGLE_SHEETS_INSTALLATION.md",
   "WEB_FINAL_TEST_REPORT.md",
 ];
-const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.mjs|src\/[a-z-]+\.(?:ts|css)|tests\/(?:[a-z0-9.-]+\.mjs|mqtt-interop\/v1\.json)|index\.html|package(?:-lock)?\.json|tsconfig\.json|vite\.config\.ts|(?:MQTT_PROTOCOL_V1|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_TEST_REPORT)\.md)$/;
+const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|PasswordKdf\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.mjs|src\/[a-z-]+\.(?:ts|css)|tests\/(?:[a-z0-9.-]+\.mjs|mqtt-interop\/v1\.json)|index\.html|package(?:-lock)?\.json|tsconfig\.json|vite\.config\.ts|(?:MQTT_PROTOCOL_V1|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_TEST_REPORT)\.md)$/;
 const outputFiles = /^dist\/(?:index\.html|404\.html|config\.json|\.nojekyll|assets\/[\w-]+\.(?:js|css))$/;
 const forbidden = [
   ["private-key material", /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/],
@@ -18,7 +18,7 @@ const forbidden = [
   ["embedded JWT", /eyJ[A-Za-z\d_-]{12,}\.eyJ[A-Za-z\d_-]{12,}\.[A-Za-z\d_-]{22,}/],
   ["URL userinfo", /(?:https|wss|mqtts):\/\/[^/\s"'@]+:[^/\s"'@]+@/i],
   ["client-side secret variable", /\bVITE_[A-Z_]*(?:SECRET|PASSWORD|TOKEN|ACCESS_CODE|SIGNING_KEY)[A-Z_]*/],
-  ["credential literal", /\b(?:password|device_token|access_code|session_token|signing_key|device_token_hash|access_code_verifier)["']?\s*[:=]\s*["'][^"'\s]{12,}["']/i],
+  ["credential literal", /\b(?:password|mqtt_password|website_password_verifier|device_token|access_code|session_token|signing_key|command_signing_key_hex|device_token_hash|access_code_verifier)["']?\s*[:=]\s*["'][^"'\s]{12,}["']/i],
 ];
 
 async function files(base) {

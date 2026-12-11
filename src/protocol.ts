@@ -167,9 +167,14 @@ export function commandBody(command: Command, state: Reading, now = Date.now()):
 }
 
 const encoder = new TextEncoder();
-export async function signingKey(accessCode: string) {
-  const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(accessCode));
-  return crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+export async function importSigningKey(keyHex: string) {
+  if (!/^[a-f0-9]{64}$/.test(keyHex)) throw new Error("Invalid command signing key");
+  const bytes = Uint8Array.from(keyHex.match(/../g)!, (byte) => Number.parseInt(byte, 16));
+  try {
+    return await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  } finally {
+    bytes.fill(0);
+  }
 }
 export async function sign(body: CommandBody, key: CryptoKey) {
   const encoded = encoder.encode(JSON.stringify(body));

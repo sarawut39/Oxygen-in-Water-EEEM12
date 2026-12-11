@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { commandAllowed, commandBody, DeviceState, idleFreshnessMs, parseAck, parseAlarm, parseAvailability,
-  parseReading, sign, signingKey, topic } from "../src/protocol.ts";
-import { deviceId, identity, telemetry } from "./fixtures.mjs";
+import { commandAllowed, commandBody, DeviceState, idleFreshnessMs, importSigningKey, parseAck, parseAlarm,
+  parseAvailability, parseReading, sign, topic } from "../src/protocol.ts";
+import { deviceId, fakeWebsitePassword, identity, telemetry } from "./fixtures.mjs";
 
 const now = 1796947200000;
 const interop = JSON.parse(readFileSync(new URL("./mqtt-interop/v1.json", import.meta.url), "utf8"));
@@ -110,7 +110,9 @@ test("shared ESP32 HMAC fixture matches Web Crypto and rejects provisioning the 
   assert.equal(key.toString("hex"), vector.expected_key_sha256_hex);
   const signedInput = vector.signature_prefix_utf8 + envelope.body_b64;
   assert.equal(createHmac("sha256", key).update(signedInput, "utf8").digest("hex"), envelope.sig);
-  assert.deepEqual(await sign(body, await signingKey(code)), envelope);
+  assert.deepEqual(await sign(body, await importSigningKey(vector.expected_key_sha256_hex)), envelope);
+  await assert.rejects(importSigningKey(fakeWebsitePassword()), /Invalid command signing key/);
+  assert.notEqual((await sign(body, await importSigningKey(code))).sig, envelope.sig);
   for (const prehashed of [key, vector.expected_key_sha256_hex]) {
     const doubleHashed = createHash("sha256").update(prehashed).digest();
     assert.notEqual(createHmac("sha256", doubleHashed).update(signedInput, "utf8").digest("hex"), envelope.sig);

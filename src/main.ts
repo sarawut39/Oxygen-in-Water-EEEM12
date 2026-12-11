@@ -5,7 +5,7 @@ import { HistoryApi, sessionError, type HistoryAlarm, type Session } from "./his
 import { MqttLink } from "./mqtt-link.ts";
 import {
   commandAllowed, commandBody, DeviceState, fresh, idleFreshnessMs, parseAck, parseAlarm,
-  parseAvailability, parseReading, sign, signingKey, viewerFreshnessMs,
+  importSigningKey, parseAvailability, parseReading, sign, viewerFreshnessMs,
   type Alarm, type Command, type CommandBody, type Reading,
 } from "./protocol.ts";
 
@@ -28,8 +28,7 @@ type DashboardSession = {
   savedAlarms: HistoryAlarm[];
 };
 
-const access = el<HTMLInputElement>("access-code");
-const mqttPasswordInput = el<HTMLInputElement>("mqtt-password");
+const passwordInput = el<HTMLInputElement>("website-password");
 const visibility = el<HTMLButtonElement>("access-visibility");
 const submit = el<HTMLButtonElement>("access-submit");
 const details = el<HTMLDetailsElement>("alarms");
@@ -40,7 +39,6 @@ let config: Config | undefined;
 let active: DashboardSession | undefined;
 let loggingIn = false;
 let loginAttempt = 0;
-let pendingCredentials: { accessCode: string; mqttPassword: string } | undefined;
 const buttons = ["system", "mode", "manual", "hz"] as const;
 const sliders = ["min", "max"] as const;
 
@@ -49,10 +47,9 @@ function loginMessage(message = "") {
   el("access-error").hidden = !message;
 }
 
-function clearLoginInputs() {
-  access.value = "";
-  access.type = "password";
-  mqttPasswordInput.value = "";
+function clearLoginInput() {
+  passwordInput.value = "";
+  passwordInput.type = "password";
   visibility.textContent = "Show";
 }
 
@@ -63,7 +60,7 @@ function commandMessage(message = "") {
 }
 
 function currentControl(session: DashboardSession | undefined): Reading | null {
-  if (!config?.remoteControlEnabled || !session?.authenticated || Date.now() >= session.history.expiresAt ||
+  if (!config?.remoteControlEnabled || !session?.authenticated || !session.key || Date.now() >= session.history.expiresAt ||
     document.hidden) return null;
   return session.device.view(Date.now()).reading;
 }
@@ -134,13 +131,8 @@ async function logout(message = "", leaving = false) {
     });
   }
   loggingIn = false;
-  if (pendingCredentials) {
-    pendingCredentials.accessCode = "";
-    pendingCredentials.mqttPassword = "";
-    pendingCredentials = undefined;
-  }
-  clearLoginInputs();
-  access.disabled = mqttPasswordInput.disabled = visibility.disabled = false;
+  clearLoginInput();
+  passwordInput.disabled = visibility.disabled = false;
   el("login").hidden = false;
   el("dashboard").hidden = true;
   el("alarm-status").textContent = "";
@@ -150,7 +142,7 @@ async function logout(message = "", leaving = false) {
   commandMessage();
   submit.disabled = !config?.operatorUsername;
   loginMessage(message);
-  if (!leaving) access.focus();
+  if (!leaving) passwordInput.focus();
 }
 
 function historySessionInvalid(error: unknown, session: DashboardSession) {
@@ -291,45 +283,43 @@ function startSession(api: HistoryApi, history: Session, key: CryptoKey | null, 
 }
 
 visibility.onclick = () => {
-  access.type = access.type === "password" ? "text" : "password";
-  visibility.textContent = access.type === "password" ? "Show" : "Hide";
+  passwordInput.type = passwordInput.type === "password" ? "text" : "password";
+  visibility.textContent = passwordInput.type === "password" ? "Show" : "Hide";
 };
 el<HTMLFormElement>("access-login").onsubmit = async (event) => {
   event.preventDefault();
   const settings = config;
   if (!settings?.operatorUsername || loggingIn) return;
-  const credentials = { accessCode: access.value, mqttPassword: mqttPasswordInput.value };
-  pendingCredentials = credentials;
-  clearLoginInputs();
-  access.disabled = mqttPasswordInput.disabled = visibility.disabled = true;
+  passwordInput.disabled = visibility.disabled = true;
   submit.disabled = true;
   loggingIn = true;
   const attempt = ++loginAttempt;
   loginMessage();
   const api = new HistoryApi(settings.appsScriptUrl);
+  const authorizing = api.login(passwordInput.value);
+  clearLoginInput();
   try {
-    const authorizing = api.login(credentials.accessCode);
-    if (!settings.remoteControlEnabled) credentials.accessCode = "";
-    const history = await authorizing;
+    const login = await authorizing;
     if (attempt !== loginAttempt) {
-      void api.logout(history.token, true).catch(() => {});
+      login.mqttPassword = "";
+      const token = login.session.token;
+      login.session.token = "";
+      void api.logout(token, true).catch(() => {});
       return;
     }
-    const session = startSession(api, history, null, settings);
+    const session = startSession(api, login.session, null, settings);
     active = session;
-    if (settings.remoteControlEnabled) {
-      const key = signingKey(credentials.accessCode);
-      credentials.accessCode = "";
-      session.key = await key;
-    }
-    if (active !== session) {
-      session.key = null;
-      return;
-    }
-    const opening = session.mqtt.open(credentials.mqttPassword);
-    credentials.mqttPassword = "";
+    const opening = session.mqtt.open(login.mqttPassword);
+    login.mqttPassword = "";
     await opening;
     if (active !== session) return;
+    if (settings.remoteControlEnabled && login.commandAuthorized) {
+      const keyHex = await api.commandKey(session.history.token);
+      if (active !== session) return;
+      const key = keyHex ? await importSigningKey(keyHex) : null;
+      if (active !== session) return;
+      session.key = key;
+    }
     session.authenticated = true;
     el("login").hidden = true;
     el("dashboard").hidden = false;
@@ -339,7 +329,7 @@ el<HTMLFormElement>("access-login").onsubmit = async (event) => {
   } catch (error) {
     if (attempt !== loginAttempt) return;
     const message = {
-      AUTH_INVALID: "Access code rejected.",
+      AUTH_INVALID: "Password rejected.",
       RATE_LIMITED: "Too many attempts. Wait before trying again.",
       MQTT_AUTH: "HiveMQ rejected the operator credentials.",
       MQTT_SUBSCRIBE: "HiveMQ rejected one or more device subscriptions.",
@@ -347,9 +337,6 @@ el<HTMLFormElement>("access-login").onsubmit = async (event) => {
     }[error instanceof Error ? error.message : ""] ?? "History authentication is unavailable.";
     await logout(message);
   } finally {
-    credentials.accessCode = "";
-    credentials.mqttPassword = "";
-    if (pendingCredentials === credentials) pendingCredentials = undefined;
     if (attempt === loginAttempt) loggingIn = false;
   }
 };
@@ -411,7 +398,16 @@ setInterval(() => {
   if (!session.verifying && now - session.checkedAt >= 60_000) {
     session.checkedAt = now;
     session.verifying = true;
-    void session.api.verify(session.history.token).catch((error) => {
+    void session.api.verify(session.history.token).then((authorized) => {
+      if (active === session && !authorized && session.key) {
+        session.key = null;
+        updateDashboard();
+      }
+    }).catch((error) => {
+      if (active === session && session.key) {
+        session.key = null;
+        updateDashboard();
+      }
       historySessionInvalid(error, session);
     }).finally(() => { session.verifying = false; });
     void loadHistory();
