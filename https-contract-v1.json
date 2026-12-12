@@ -1,0 +1,124 @@
+{
+  "fixture_version": 1,
+  "transport": "https",
+  "method": "POST",
+  "media_type": "text/plain;charset=UTF-8",
+  "notes": "Synthetic contract examples only. Credential fields are omitted from the examples.",
+  "required_credentials": {
+    "login": "password",
+    "session": "session_token",
+    "logout": "session_token",
+    "latest": "session_token",
+    "history": "session_token",
+    "alarms": "session_token",
+    "device-telemetry": "device_token",
+    "device-alarm": "device_token"
+  },
+  "examples": {
+    "telemetry": {
+      "action": "device-telemetry",
+      "record_id": "EEEM12_HTTPS_FIXTURE_23",
+      "data": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_HTTPS_FIXTURE",
+        "timestamp_ms": 1796947200000,
+        "seq": 23,
+        "do_mg_l": 7.5,
+        "ph": 7.12,
+        "temperature_c": 24.6,
+        "pressure_bar": 0.29,
+        "voltage_v": 226.7,
+        "current_a": 0.84,
+        "power_w": 174.5,
+        "energy_kwh": 13.2,
+        "line_frequency_hz": 49.95,
+        "power_factor": 0.88,
+        "vfd_frequency_hz": 53.2,
+        "system_enabled": true,
+        "motor_running": true,
+        "valve_open": true,
+        "mode_auto": false,
+        "vfd_manual": true,
+        "freq_select": 60,
+        "do_min": 4.2,
+        "do_max": 8.7
+      }
+    },
+    "telemetry_ack": {
+      "ok": true,
+      "record_id": "EEEM12_HTTPS_FIXTURE_23"
+    },
+    "latest": {
+      "ok": true,
+      "server_time_ms": 1796947206000,
+      "received_at_ms": 1796947201000,
+      "reading": {
+        "protocol_version": 1,
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_HTTPS_FIXTURE",
+        "timestamp_ms": 1796947200000,
+        "seq": 23,
+        "do_mg_l": 7.5,
+        "ph": 7.12,
+        "temperature_c": 24.6,
+        "pressure_bar": 0.29,
+        "voltage_v": 226.7,
+        "current_a": 0.84,
+        "power_w": 174.5,
+        "energy_kwh": 13.2,
+        "line_frequency_hz": 49.95,
+        "power_factor": 0.88,
+        "vfd_frequency_hz": 53.2,
+        "system_enabled": true,
+        "motor_running": true,
+        "valve_open": true,
+        "mode_auto": false,
+        "vfd_manual": true,
+        "freq_select": 60,
+        "do_min": 4.2,
+        "do_max": 8.7
+      }
+    },
+    "empty_latest": {
+      "ok": true,
+      "server_time_ms": 1796947206000,
+      "received_at_ms": null,
+      "reading": null
+    },
+    "alarm": {
+      "action": "device-alarm",
+      "record_id": "EEEM12_HTTPS_FIXTURE_alarm_1",
+      "data": {
+        "device_id": "eem12-01",
+        "boot_id": "EEEM12_HTTPS_FIXTURE",
+        "timestamp_ms": 1796947200000,
+        "alarm_code": "LOW_DO",
+        "message": "Synthetic low DO alarm",
+        "active": true
+      }
+    },
+    "history": {
+      "action": "history",
+      "seconds": 2592000
+    },
+    "history_result": {
+      "ok": true,
+      "end_ms": 1796947206000,
+      "points": [
+        {
+          "time": 1796947200000,
+          "value": 7.5
+        }
+      ]
+    },
+    "invalid_session": {
+      "ok": false,
+      "error": "SESSION_INVALID"
+    },
+    "duplicate_conflict": {
+      "ok": false,
+      "error": "RECORD_CONFLICT"
+    }
+  }
+}
