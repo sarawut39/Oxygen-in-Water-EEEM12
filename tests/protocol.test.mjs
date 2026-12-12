@@ -1,135 +1,79 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { commandAllowed, commandBody, DeviceState, idleFreshnessMs, importSigningKey, parseAck, parseAlarm,
-  parseAvailability, parseReading, sign, topic } from "../src/protocol.ts";
-import { deviceId, fakeWebsitePassword, identity, telemetry } from "./fixtures.mjs";
+import { readFileSync } from "node:fs";
+import { DeviceState, parseLatest, parseReading, sensors, staleAfterMs, offlineAfterMs } from "../src/protocol.ts";
+import { deviceId, telemetry } from "./fixtures.mjs";
 
-const now = 1796947200000;
-const interop = JSON.parse(readFileSync(new URL("./mqtt-interop/v1.json", import.meta.url), "utf8"));
+const when = 1796947200000;
+const reading = telemetry(when);
+const snapshot = (sample, serverTime = when, receivedAt = when) => ({ reading: sample, serverTime, receivedAt });
 
-test("v1 rejects malformed types, cross-device messages and incomplete state", () => {
-  assert.equal(parseReading(telemetry(now), deviceId).vfd_frequency_hz, null);
-  for (const changes of [
-    { protocol_version: 2 }, { device_id: "other" }, { timestamp_ms: "123" }, { boot_id: "" },
-    { seq: -1 }, { motor_running: "true" }, { do_mg_l: "7" }, { do_max: 4 }, { freq_select: 55 },
-    { ph: undefined }, { temperature_c: Infinity },
-  ]) assert.equal(parseReading(telemetry(now, changes), deviceId), null);
-  assert.equal(parseAvailability({ ...identity(now), online: 1 }, deviceId), null);
-  assert.equal(parseAlarm({ ...identity(now), alarm_code: "LOW_DO", message: "Low DO", active: true }, deviceId).active, true);
-  assert.equal(topic(deviceId, "command"), "oxycloud/v1/eem12-01/command");
+test("HTTPS fixture parses through the production telemetry and latest validators", () => {
+  const fixture = JSON.parse(readFileSync(new URL("../https-contract-v1.json", import.meta.url), "utf8"));
+  assert.deepEqual(parseReading(fixture.examples.telemetry.data, deviceId), fixture.examples.telemetry.data);
+  assert.deepEqual(parseLatest(fixture.examples.latest, deviceId)?.reading, fixture.examples.telemetry.data);
 });
 
-test("telemetry requires current availability and ignores retained, reordered and old boot data", () => {
-  const state = new DeviceState(idleFreshnessMs);
-  state.link(true);
-  assert.equal(state.view(now).status, "checking");
-  assert.equal(state.accept(telemetry(now), now), false);
-  assert.equal(state.setAvailability({ ...identity(now - 100), online: true }, now, true), true);
-  assert.equal(state.accept(telemetry(now), now, true), false);
-  assert.equal(state.accept(telemetry(now), now), true);
-  assert.equal(state.accept(telemetry(now, { motor_running: true }), now), false);
-  assert.equal(state.accept(telemetry(now + 5001, { seq: 2 }), now), false);
-  assert.equal(state.view(now + idleFreshnessMs).status, "stale");
-  assert.equal(state.hasOnlineBoot("boot-a"), true);
-  assert.equal(state.setAvailability({ ...identity(now - 100), online: false }, now + 10, false), true);
-  assert.equal(state.view(now + 10).status, "offline");
-  assert.equal(state.hasOnlineBoot("boot-a"), false);
-  assert.equal(state.setAvailability({ ...identity(now + 20, "boot-b"), online: true }, now + 20, false), true);
-  assert.equal(state.accept(telemetry(now + 21, { boot_id: "boot-b" }), now + 21), true);
-  assert.equal(state.setAvailability({ ...identity(now + 22), online: false }, now + 22, false), false);
-  state.link(false);
-  state.link(true);
-  assert.equal(state.view(now + 25).reading, null);
-  assert.equal(state.setAvailability({ ...identity(now + 20, "boot-b"), online: true }, now + 25, true), true);
-  assert.equal(state.accept(telemetry(now + 21, { boot_id: "boot-b" }), now + 25), false);
-  assert.equal(state.accept(telemetry(now + 25, { boot_id: "boot-b", seq: 2 }), now + 25), true);
-});
-
-test("shared ESP32 Availability, Telemetry, State and ACK fixtures match the Web contract", () => {
-  const { availability_online, availability_last_will, telemetry, state, ack } = interop.messages;
-  for (const [packet, name, qos, retain] of [
-    [availability_online, "availability", 1, true],
-    [availability_last_will, "availability", 1, true],
-    [telemetry, "telemetry", 0, false],
-    [state, "state", 1, true],
-    [ack, "ack", 1, false],
-  ]) {
-    assert.equal(packet.topic, topic(deviceId, name));
-    assert.equal(packet.qos, qos);
-    assert.equal(packet.retain, retain);
+test("invalid device, missing sensor, non-finite values, invalid switches and thresholds are rejected", () => {
+  assert.equal(parseReading(reading, "other-device"), null);
+  for (const name of sensors) {
+    assert.equal(parseReading({ ...reading, [name]: undefined }, deviceId), null);
+    assert.equal(parseReading({ ...reading, [name]: NaN }, deviceId), null);
+    assert.equal(parseReading({ ...reading, [name]: null }, deviceId)?.[name], null);
   }
-  for (const availability of [availability_online, availability_last_will]) {
-    assert.deepEqual(Object.keys(availability.payload).sort(),
-      ["boot_id", "device_id", "online", "protocol_version", "timestamp_ms"]);
+  for (const name of ["system_enabled", "motor_running", "valve_open", "mode_auto", "vfd_manual"]) {
+    assert.equal(parseReading({ ...reading, [name]: 0 }, deviceId), null);
   }
-  const online = parseAvailability(availability_online.payload, deviceId);
-  const will = parseAvailability(availability_last_will.payload, deviceId);
-  const first = parseReading(telemetry.payload, deviceId);
-  const snapshot = parseReading(state.payload, deviceId);
-  const reply = parseAck(ack.payload, deviceId);
-  assert.ok(online && will && first && snapshot && reply);
-  assert.equal(online.online, true);
-  assert.equal(will.online, false);
-  assert.equal(will.timestamp_ms, online.timestamp_ms);
-  assert.equal(first.vfd_frequency_hz, null);
-  assert.equal(reply.state.vfd_manual, true);
-  assert.equal(reply.status, "APPLIED");
-  assert.equal(parseAck({ ...reply, state: { ...reply.state, boot_id: "old" } }, deviceId), null);
-  assert.equal(parseAck({ ...reply, status: "SUCCESS" }, deviceId), null);
-
-  const device = new DeviceState(idleFreshnessMs);
-  device.link(true);
-  assert.equal(device.setAvailability(online, online.timestamp_ms, availability_online.retain), true);
-  assert.equal(device.accept(first, first.timestamp_ms, telemetry.retain), true);
-  assert.equal(device.accept(snapshot, snapshot.timestamp_ms, state.retain), false);
-  assert.equal(device.accept(snapshot, snapshot.timestamp_ms, false), true);
-  assert.equal(device.accept(reply.state, reply.timestamp_ms, ack.retain), true);
-  assert.equal(device.setAvailability(will, reply.timestamp_ms + 100, availability_last_will.retain), true);
-  assert.equal(device.view(reply.timestamp_ms + 100).status, "offline");
+  assert.equal(parseReading({ ...reading, freq_select: 55 }, deviceId), null);
+  assert.equal(parseReading({ ...reading, seq: -1 }, deviceId), null);
+  assert.equal(parseReading({ ...reading, do_min: 10 }, deviceId), null);
+  assert.equal(parseReading({ ...reading, do_max: 21 }, deviceId), null);
 });
 
-test("shared ESP32 HMAC fixture matches Web Crypto and rejects provisioning the SHA-256 digest", async () => {
-  const vector = interop.hmac;
-  const packet = vector.command;
-  const envelope = packet.payload;
-  const body = JSON.parse(vector.body_json_utf8);
-  const code = vector.fixture_operator_access_code_utf8;
-  assert.equal(packet.topic, topic(deviceId, "command"));
-  assert.equal(packet.qos, 1);
-  assert.equal(packet.retain, false);
-  assert.equal(envelope.body_b64, Buffer.from(vector.body_json_utf8, "utf8").toString("base64url"));
-  assert.equal(body.command_id, interop.messages.ack.payload.command_id);
-  assert.equal(body.boot_id, interop.messages.ack.payload.boot_id);
-  assert.equal(body.expires_at_ms - body.issued_at_ms, 10_000);
-  assert.ok(vector.verify_at_ms >= body.issued_at_ms && vector.verify_at_ms < body.expires_at_ms);
-  assert.equal(vector.signature_prefix_utf8, "oxycloud-command-v1.");
-
-  const key = createHash("sha256").update(code, "utf8").digest();
-  assert.equal(key.toString("hex"), vector.expected_key_sha256_hex);
-  const signedInput = vector.signature_prefix_utf8 + envelope.body_b64;
-  assert.equal(createHmac("sha256", key).update(signedInput, "utf8").digest("hex"), envelope.sig);
-  assert.deepEqual(await sign(body, await importSigningKey(vector.expected_key_sha256_hex)), envelope);
-  await assert.rejects(importSigningKey(fakeWebsitePassword()), /Invalid command signing key/);
-  assert.notEqual((await sign(body, await importSigningKey(code))).sig, envelope.sig);
-  for (const prehashed of [key, vector.expected_key_sha256_hex]) {
-    const doubleHashed = createHash("sha256").update(prehashed).digest();
-    assert.notEqual(createHmac("sha256", doubleHashed).update(signedInput, "utf8").digest("hex"), envelope.sig);
-  }
-
-  const generated = commandBody({ type: "SET_VFD_MANUAL", payload: { value: true } },
-    interop.messages.state.payload, body.issued_at_ms);
-  assert.deepEqual({ ...generated, command_id: body.command_id }, body);
+test("latest rejects malformed server times, mismatched empty readings and future time tampering", () => {
+  assert.deepEqual(parseLatest({ server_time_ms: when, received_at_ms: null, reading: null }, deviceId),
+    { serverTime: when, receivedAt: null, reading: null });
+  assert.equal(parseLatest({ server_time_ms: when, received_at_ms: null, reading }, deviceId), null);
+  assert.equal(parseLatest({ server_time_ms: when, received_at_ms: when + 5001, reading }, deviceId), null);
+  assert.equal(parseLatest({ server_time_ms: when, received_at_ms: when,
+    reading: { ...reading, timestamp_ms: when + 5001 } }, deviceId), null);
 });
 
-test("VFD frequency, threshold ordering and START/STOP issuance checks", () => {
-  const reading = telemetry(now);
-  const freq = { type: "SET_FREQUENCY", payload: { value: 60 } };
-  assert.equal(commandAllowed(freq, reading), false);
-  assert.equal(commandAllowed(freq, { ...reading, vfd_manual: true }), true);
-  assert.equal(commandAllowed({ type: "SET_DO_MAX", payload: { value: 4 } }, reading), false);
-  assert.equal(commandAllowed({ type: "SET_DO_MIN", payload: { value: -0.1 } }, reading), false);
-  assert.equal(commandAllowed({ type: "START", payload: {} }, { ...reading, motor_running: true }), false);
-  assert.equal(commandAllowed({ type: "STOP", payload: {} }, reading), true);
+test("telemetry ages from live to stale to offline without showing a fabricated measurement", () => {
+  const state = new DeviceState();
+  assert.equal(state.view(0).status, "checking");
+  assert.equal(state.accept(snapshot(reading), 0), true);
+  assert.equal(state.view(staleAfterMs - 1).status, "live");
+  assert.deepEqual(state.view(staleAfterMs), { status: "stale", reading: null });
+  assert.deepEqual(state.view(offlineAfterMs), { status: "offline", reading: null });
+});
+
+test("same sample does not refresh last measurement or received time on reconnect", () => {
+  const state = new DeviceState();
+  assert.equal(state.accept(snapshot(reading), 0), true);
+  state.disconnected();
+  assert.equal(state.view(100).status, "offline");
+  assert.equal(state.accept(snapshot(reading, when + offlineAfterMs, when), offlineAfterMs), false);
+  assert.equal(state.view(offlineAfterMs).status, "offline");
+  const next = telemetry(when + offlineAfterMs + 100, { seq: 2 });
+  assert.equal(state.accept(snapshot(next, next.timestamp_ms, next.timestamp_ms), offlineAfterMs + 100), true);
+  assert.deepEqual(state.view(offlineAfterMs + 100).reading, next);
+});
+
+test("old, future, out-of-order and previous-boot responses cannot replace a recent reading", () => {
+  const state = new DeviceState();
+  assert.equal(state.accept(snapshot(reading), 0), true);
+  const next = telemetry(when + 500, { boot_id: "reboot", seq: 0 });
+  assert.equal(state.accept(snapshot(next, when + 500, when + 500), 500), true);
+  assert.equal(state.accept(snapshot(reading, when + 1000), 1000), false);
+  assert.equal(state.accept(snapshot(telemetry(when + 501, { boot_id: "reboot", seq: 1 }), when + 499), 1000), false);
+  assert.deepEqual(state.view(1000).reading, next);
+});
+
+test("failed first HTTPS request is offline and approved empty recovery displays unknown", () => {
+  const state = new DeviceState();
+  state.disconnected();
+  assert.deepEqual(state.view(10), { status: "offline", reading: null });
+  assert.equal(state.accept({ serverTime: when, receivedAt: null, reading: null }, 20), false);
+  assert.deepEqual(state.view(20), { status: "checking", reading: null });
 });

@@ -1,16 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const remote = process.argv.includes("--remote-control");
-const outDir = remote ? "dist-remote-control" : "dist";
-
-if (remote) {
-  const configPath = join(outDir, "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.syncEnabled = true;
-  config.remoteControlEnabled = true;
-  await writeFile(configPath, JSON.stringify(config, null, 2) + "\n");
-}
+const outDir = "dist";
 
 await writeFile(join(outDir, ".nojekyll"), "");
 await writeFile(join(outDir, "404.html"), `<!doctype html>

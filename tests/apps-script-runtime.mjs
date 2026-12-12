@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
-import { fakeDeviceToken, fakeMqttPassword, fakeWebsitePassword } from "./fixtures.mjs";
+import { fakeDeviceToken, fakeWebsitePassword } from "./fixtures.mjs";
 
 const source = readFileSync(new URL("../google-apps-script/Code.gs", import.meta.url), "utf8");
 const kdfSource = readFileSync(new URL("../google-apps-script/PasswordKdf.gs", import.meta.url), "utf8");
@@ -18,7 +18,6 @@ export const when = 1796947200000;
 export function runtime({
   clock = () => when,
   websitePassword = fakeWebsitePassword(),
-  mqttPassword = fakeMqttPassword(),
 } = {}) {
   let offset = 0;
   let locked = false;
@@ -26,14 +25,14 @@ export function runtime({
     ["SPREADSHEET_ID", "test-workbook"],
     ["DEVICE_TOKEN_HASH", hash(fakeDeviceToken())],
     ["WEBSITE_PASSWORD_VERIFIER", websitePassword === fakeWebsitePassword() ? verifier : websiteVerifier(websitePassword)],
-    ["MQTT_PASSWORD", mqttPassword],
   ]);
+  const metrics = { reads: 0, writes: 0, sheetOpens: 0 };
   const cache = new Map();
   const sheets = new Map();
   const triggers = [];
   const properties = {
-    getProperty: (key) => props.get(key),
-    setProperty: (key, value) => props.set(key, value),
+    getProperty: (key) => { metrics.reads++; return props.get(key); },
+    setProperty: (key, value) => { metrics.writes++; return props.set(key, value); },
   };
   const cacheApi = {
     get: (key) => cache.get(key),
@@ -49,6 +48,7 @@ export function runtime({
       getMaxColumns: () => 26,
       setFrozenRows() {},
       appendRow: (row) => rows.push([...row]),
+      deleteRow: (row) => rows.splice(row - 1, 1),
       deleteRows: (start, count) => rows.splice(start - 1, count),
       getRange(row, col, height, width) {
         const getValues = () => rows.slice(row - 1, row - 1 + height)
@@ -83,7 +83,8 @@ export function runtime({
     SpreadsheetApp: {
       openById: (id) => {
         assert.equal(id, "test-workbook");
-        return { insertSheet, getSheetByName: (name) => sheets.get(name) };
+        metrics.sheetOpens++;
+        return { getId: () => id, insertSheet, getSheetByName: (name) => sheets.get(name) };
       },
       flush() {},
     },
@@ -131,5 +132,5 @@ export function runtime({
   const sensor = (record_id, data) => post({
     action: "device-telemetry", device_token: fakeDeviceToken(), record_id, data,
   });
-  return { context, post, login, sensor, sheets, props, triggers, advance: (ms) => { offset += ms; } };
+  return { context, post, login, sensor, sheets, props, triggers, metrics, advance: (ms) => { offset += ms; } };
 }

@@ -18,11 +18,25 @@ const ALARM_HEADERS = ["timestamp_ms", "device_id", "boot_id", "alarm_id", "alar
 const HISTORY_PERIODS = [600, 3600, 43200, 86400, 604800, 2592000];
 const SESSION_PROPERTY = "EEEM12_SESSIONS_V2";
 const THROTTLE_PROPERTY = "EEEM12_LOGIN_LIMIT_V1";
+const LATEST_PROPERTY = "EEEM12_LATEST_TELEMETRY_V1";
 const RETENTION_HANDLER = "pruneHistoryEEEM12";
 const TEXT_ESCAPE = "\u200b";
 
-function doGet() {
-  return json_({ ok: true, service: "Oxygen EEEM12 API", protocol_version: 1 });
+function doGet(e) {
+  const health = { ok: true, service: "Oxygen EEEM12 API", protocol_version: 1, transport: "https-telemetry" };
+  if (e && e.parameter && e.parameter.action === "verification-scope") {
+    const props = PropertiesService.getScriptProperties();
+    const expected = props.getProperty("VERIFICATION_SPREADSHEET_ID");
+    if (!expected || expected !== props.getProperty("SPREADSHEET_ID")) return json_({ ok: false, error: "BAD_ACTION" });
+    try {
+      const book = workbook_(props);
+      if (book.getId() !== expected) return json_({ ok: false, error: "BAD_ACTION" });
+      return json_({ ...health, environment: "test", spreadsheet_sha256: digest_(book.getId()) });
+    } catch (_) {
+      return json_({ ok: false, error: "INTERNAL" });
+    }
+  }
+  return json_(health);
 }
 
 function doPost(e) {
@@ -37,18 +51,16 @@ function doPost(e) {
       return json_(writeDevice_(props, body, now, action === "device-alarm"));
     }
     if (action === "logout") return json_(logout_(props, body.session_token, now));
-    if (action === "command-key") return json_(withLock_(() => {
-      const session = requireSession_(props, body.session_token, Date.now());
-      const key = session.commandAuthorized ? getCommandKey_(props) : null;
-      if (key === null) fail_("COMMAND_FORBIDDEN");
-      return { ok: true, command_signing_key_hex: key };
-    }));
-    if (action === "session" || action === "history" || action === "alarms") {
+    if (action === "session" || action === "latest" || action === "history" || action === "alarms") {
       const session = requireSession_(props, body.session_token, now);
       if (action === "session") return json_({
         ok: true, expires_at_ms: session.expiry,
-        command_authorized: session.commandAuthorized && getCommandKey_(props) !== null,
       });
+      if (action === "latest") {
+        const row = latestTelemetry_(props, now);
+        return json_({ ok: true, server_time_ms: Date.now(), received_at_ms: row ? row[1] : null,
+          reading: row ? readingFromRow_(row) : null });
+      }
       if (action === "history") {
         if (!HISTORY_PERIODS.includes(body.seconds)) fail_("INVALID_PERIOD");
         return json_(cachedRead_("history-" + body.seconds, now, 45, () => readHistory_(props, body.seconds, now)));
@@ -134,14 +146,7 @@ function cleanSessions_(sessions, now) {
   return sessions;
 }
 function validSession_(session, now) {
-  return object_(session) && epoch_(session.expiry) && session.expiry > now &&
-    typeof session.commandAuthorized === "boolean";
-}
-function getCommandKey_(props) {
-  if (props.getProperty("REMOTE_CONTROL_ENABLED") !== "true" ||
-      props.getProperty("REMOTE_CONTROL_SAFETY_ACCEPTED") !== "true") return null;
-  const key = props.getProperty("COMMAND_SIGNING_KEY_HEX");
-  return /^[a-f0-9]{64}$/.test(key || "") ? key : null;
+  return object_(session) && epoch_(session.expiry) && session.expiry > now;
 }
 function login_(props, password, now) {
   const verifier = props.getProperty("WEBSITE_PASSWORD_VERIFIER");
@@ -166,20 +171,14 @@ function login_(props, password, now) {
       window.failures--;
       props.setProperty(THROTTLE_PROPERTY, JSON.stringify(window));
     }
-    const mqttPassword = props.getProperty("MQTT_PASSWORD");
-    if (!mqttPassword) fail_("UNCONFIGURED");
     const issuedAt = Date.now();
     const sessions = cleanSessions_(getState_(props, SESSION_PROPERTY), issuedAt);
     if (Object.keys(sessions).length >= SESSION_LIMIT) fail_("RATE_LIMITED");
     const token = [Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid()].join("").replace(/-/g, "");
     const expiry = issuedAt + SESSION_MS;
-    const commandAuthorized = getCommandKey_(props) !== null;
-    sessions[digest_("oxycloud-session-v2." + token)] = { expiry, commandAuthorized };
+    sessions[digest_("oxycloud-session-v2." + token)] = { expiry };
     props.setProperty(SESSION_PROPERTY, JSON.stringify(sessions));
-    return {
-      ok: true, session_token: token, expires_at_ms: expiry, mqtt_password: mqttPassword,
-      command_authorized: commandAuthorized,
-    };
+    return { ok: true, session_token: token, expires_at_ms: expiry };
   });
 }
 function requireSession_(props, token, now) {
@@ -251,6 +250,73 @@ function telemetryRow_(data, record, now) {
     ...SWITCH_KEYS.map((key) => data[key]), data.freq_select, data.do_min, data.do_max,
   ];
 }
+function readingFromRow_(row) {
+  const reading = {
+    timestamp_ms: row[0], device_id: row[2], boot_id: row[3], protocol_version: row[5], seq: row[6],
+  };
+  for (const [index, name] of SENSOR_KEYS.entries()) reading[name] = row[7 + index] === "" ? null : row[7 + index];
+  const offset = 7 + SENSOR_KEYS.length;
+  for (const [index, name] of SWITCH_KEYS.entries()) reading[name] = row[offset + index];
+  const limits = offset + SWITCH_KEYS.length;
+  return { ...reading, freq_select: row[limits], do_min: row[limits + 1], do_max: row[limits + 2] };
+}
+function validLatestRow_(row, now) {
+  if (!Array.isArray(row) || row.length !== SENSOR_HEADERS.length || !epoch_(row[1]) ||
+      row[1] > now + FUTURE_MS || !id_(row[4]) || row[0] > row[1] + FUTURE_MS) return false;
+  try {
+    telemetryRow_(readingFromRow_(row), row[4], now);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+function latestRecord_(props, bookId) {
+  const saved = getState_(props, LATEST_PROPERTY);
+  return saved.bookId === bookId ? saved.row : undefined;
+}
+function newerTelemetry_(row, prior) {
+  return !prior || (row[3] === prior[3] ? row[0] >= prior[0] && row[6] > prior[6] : row[0] > prior[0]);
+}
+function bootstrapLatest_(props, bookId, sheet, now) {
+  const count = sheet.getLastRow() - 1;
+  let row = null;
+  if (count > 0) {
+    const candidates = sheet.getRange(2, 1, count, 7).getValues()
+      .map((entry, index) => ({ entry, number: index + 2 }))
+      .filter(({ entry }) => entry[2] === DEVICE_ID && epoch_(entry[0]) &&
+        entry[0] >= now - RETENTION_MS && entry[0] <= now + FUTURE_MS &&
+        id_(entry[3]) && Number.isSafeInteger(entry[6]) && entry[6] >= 0);
+    while (candidates.length) {
+      let best = 0;
+      for (let i = 1; i < candidates.length; i++) {
+        if (newerTelemetry_(candidates[i].entry, candidates[best].entry)) best = i;
+      }
+      const current = sheet.getRange(candidates[best].number, 1, 1, SENSOR_HEADERS.length).getValues()[0];
+      if (validLatestRow_(current, now)) { row = current; break; }
+      candidates.splice(best, 1);
+    }
+  }
+  props.setProperty(LATEST_PROPERTY, JSON.stringify({ bookId, row }));
+  return row;
+}
+function latestTelemetry_(props, now) {
+  const bookId = props.getProperty("SPREADSHEET_ID");
+  if (!bookId) fail_("UNCONFIGURED");
+  const saved = latestRecord_(props, bookId);
+  if (saved !== undefined) return validLatestRow_(saved, now) ? saved : null;
+  return withLock_(() => {
+    const current = latestRecord_(props, bookId);
+    if (current !== undefined) return validLatestRow_(current, now) ? current : null;
+    return bootstrapLatest_(props, bookId, sheet_(SpreadsheetApp.openById(bookId), "Sensor_History", SENSOR_HEADERS), now);
+  });
+}
+function rememberTelemetry_(props, bookId, sheet, row, now) {
+  let latest = latestRecord_(props, bookId);
+  if (latest === undefined) latest = bootstrapLatest_(props, bookId, sheet, now);
+  if (!validLatestRow_(latest, now) || newerTelemetry_(row, latest)) {
+    props.setProperty(LATEST_PROPERTY, JSON.stringify({ bookId, row }));
+  }
+}
 function escapeText_(value) {
   return /^[\s\u200b]*[=+\-@]/.test(value) || value.startsWith(TEXT_ESCAPE) ? TEXT_ESCAPE + value : value;
 }
@@ -270,20 +336,25 @@ function writeDevice_(props, body, now, alarm) {
   if (!id_(record)) fail_("INVALID_RECORD_ID");
   const row = alarm ? alarmRow_(body.data, record, now) : telemetryRow_(body.data, record, now);
   return withLock_(() => {
-    const book = workbook_(props);
+    const bookId = props.getProperty("SPREADSHEET_ID");
+    if (!bookId) fail_("UNCONFIGURED");
+    const book = SpreadsheetApp.openById(bookId);
     const sheet = alarm ? sheet_(book, "Alarm_History", ALARM_HEADERS) : sheet_(book, "Sensor_History", SENSOR_HEADERS);
     const last = sheet.getLastRow();
     const match = last > 1 && sheet.getRange(2, alarm ? 4 : 5, last - 1, 1)
       .createTextFinder(record).matchEntireCell(true).matchCase(true).findNext();
+    let stored = row;
     if (match) {
       const existing = sheet.getRange(match.getRow(), 1, 1, row.length).getValues()[0];
       if (!row.every((value, index) => (!alarm && index === 1) || value === existing[index])) {
         fail_("RECORD_CONFLICT");
       }
+      stored = existing;
     } else {
       sheet.appendRow(row);
       SpreadsheetApp.flush();
     }
+    if (!alarm) rememberTelemetry_(props, bookId, sheet, stored, now);
     return { ok: true, record_id: record };
   });
 }
@@ -378,7 +449,10 @@ function runRetention_(dryRun) {
   return withLock_(() => {
     const deadline = Date.now() + 240000;
     const cutoff = Date.now() - RETENTION_MS;
-    const book = workbook_(PropertiesService.getScriptProperties());
+    const props = PropertiesService.getScriptProperties();
+    const bookId = props.getProperty("SPREADSHEET_ID");
+    if (!bookId) fail_("UNCONFIGURED");
+    const book = SpreadsheetApp.openById(bookId);
     const sheets = [
       sheet_(book, "Sensor_History", SENSOR_HEADERS), sheet_(book, "Alarm_History", ALARM_HEADERS),
     ];
@@ -393,7 +467,11 @@ function runRetention_(dryRun) {
       }
       result[sheet.getName()] = { eligible: ranges.reduce((sum, range) => sum + range.count, 0), removed: dryRun ? 0 : removed };
     }
-    if (!dryRun) SpreadsheetApp.flush();
+    if (!dryRun) {
+      SpreadsheetApp.flush();
+      const latest = latestRecord_(props, bookId);
+      if (latest && latest[0] < cutoff) props.setProperty(LATEST_PROPERTY, JSON.stringify({ bookId, row: null }));
+    }
     return { ok: true, dry_run: dryRun, sheets: result };
   });
 }
