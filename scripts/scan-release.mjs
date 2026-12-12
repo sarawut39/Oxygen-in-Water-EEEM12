@@ -7,8 +7,9 @@ const sourceRoots = [
   "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts",
   "firmware", "GITHUB_PAGES_INSTALLATION.md", "GOOGLE_SHEETS_INSTALLATION.md",
   "HTTPS_API_CONTRACT.md", "https-contract-v1.json", "HTTPS_INSTALLATION.md", "WEB_FINAL_VERIFICATION.md",
+  "HTTPS_COMMAND_CONTRACT.md", "https-command-contract-v1.json",
 ];
-const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|PasswordKdf\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.(?:mjs|ps1)|src\/[a-z-]+\.(?:ts|css)|tests\/[a-z0-9.-]+\.(?:mjs|gs)|firmware\/[a-z0-9/_.-]+\.(?:cpp|h|ini|md)|index\.html|package(?:-lock)?\.json|https-contract-v1\.json|tsconfig\.json|vite\.config\.ts|(?:HTTPS_API_CONTRACT|HTTPS_INSTALLATION|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_VERIFICATION)\.md)$/i;
+const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|Commands\.gs|PasswordKdf\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.(?:mjs|ps1)|src\/[a-z-]+\.(?:ts|css)|tests\/[a-z0-9.-]+\.(?:mjs|gs)|firmware\/[a-z0-9/_.-]+\.(?:cpp|h|ini|md)|index\.html|package(?:-lock)?\.json|https-(?:command-)?contract-v1\.json|tsconfig\.json|vite\.config\.ts|(?:HTTPS_API_CONTRACT|HTTPS_COMMAND_CONTRACT|HTTPS_INSTALLATION|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_VERIFICATION)\.md)$/i;
 const outputFiles = /^dist\/(?:index\.html|404\.html|config\.json|\.nojekyll|assets\/[\w-]+\.(?:js|css))$/;
 const forbidden = [
   ["private-key material", /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/],

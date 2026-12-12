@@ -151,6 +151,141 @@ test("all real field mappings render on mobile and desktop and every control is 
   }
 });
 
+test("all six HTTPS controls show only confirmed ESP32 state and stop on disconnect", { timeout: 50000 }, async () => {
+  await scenario(async ({ page, app, login, now, advance, calls }) => {
+    const state = telemetry(now());
+    assert.equal(app.sensor("initial", state).ok, true);
+    app.props.set("COMMAND_CONTROL_ENABLED", "true");
+    const device = { command_protocol_version: 1, device_id: config.deviceId,
+      device_token: fakeDeviceToken(), boot_id: state.boot_id, connection_id: "browser-link" };
+    let seq = 0;
+    function heartbeat() {
+      return app.post({ ...device, action: "device-command-poll", timestamp_ms: now(), poll_seq: seq++, state });
+    }
+    assert.equal(heartbeat().ok, true);
+    await page.goto(pageUrl);
+    await login();
+    const cases = [
+      ["system", "system_enabled", true, "OFF", "ON"],
+      ["mode", "mode_auto", false, "Auto", "Manual"],
+      ["manual", "vfd_manual", true, "OFF", "ON"],
+      ["hz", "freq_select", 60, "50 Hz", "60 Hz"],
+      ["slider-min", "do_min", 4.5, "4", "4.5"],
+      ["slider-max", "do_max", 8.5, "8", "8.5"],
+    ];
+    for (const [id, field, value, previous, current] of cases) {
+      const control = page.locator("#" + id);
+      await expect(control).toBeEnabled();
+      const pending = page.waitForResponse((response) => response.request().postDataJSON()?.action === "command-submit");
+      const slider = id.startsWith("slider-");
+      if (slider) {
+        await control.evaluate((input, setting) => { input.value = String(setting); }, value);
+        await control.dispatchEvent("change");
+      } else await control.click();
+      assert.equal((await (await pending).json()).command.status, "queued");
+      await expect(page.locator("#status")).toContainText("Waiting for ESP32 acknowledgement");
+      await expect(control).toBeDisabled();
+      const shown = slider ? page.locator("#" + id.replace("slider", "limit")) : control;
+      if (slider) await expect(shown).toHaveValue(previous);
+      else await expect(shown).toHaveText(previous);
+      advance(1);
+      const command = heartbeat().command;
+      assert.equal(command.field, field);
+      assert.equal(command.value, value);
+      assert.equal(heartbeat().command, null);
+      state[field] = value;
+      assert.equal(app.post({ ...device, action: "device-command-ack", command_id: command.command_id,
+        status: "applied", timestamp_ms: now(), executed_at_ms: now(), state }).status, "applied");
+      await expect(page.locator("#status")).toContainText("Command confirmed by ESP32");
+      if (slider) await expect(shown).toHaveValue(current);
+      else await expect(shown).toHaveText(current);
+    }
+    assert.equal(calls.filter((call) => call === "command-submit").length, 6);
+    const submitCount = calls.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await expect(page.locator("#system")).toBeDisabled();
+    await page.locator("#system").dispatchEvent("click");
+    assert.equal(calls.length, submitCount);
+    advance(29_000);
+    const recovered = page.waitForResponse((response) => response.request().postDataJSON()?.action === "latest");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    assert.equal((await (await recovered).json()).control, undefined);
+    await expect(page.locator("#system")).toBeDisabled();
+  });
+});
+
+test("a rejected command and an unanswered command leave the Website state unchanged", { timeout: 25000 }, async () => {
+  await scenario(async ({ page, app, login, now, advance, calls }) => {
+    const state = telemetry(now());
+    app.sensor("initial", state);
+    app.props.set("COMMAND_CONTROL_ENABLED", "true");
+    const device = { command_protocol_version: 1, device_id: config.deviceId,
+      device_token: fakeDeviceToken(), boot_id: state.boot_id, connection_id: "test-connection" };
+    let seq = 0;
+    const poll = () => app.post({ ...device, action: "device-command-poll", timestamp_ms: now(), poll_seq: seq++, state });
+    poll();
+    await page.clock.install({ time: new Date(now()) });
+    await page.goto(pageUrl);
+    await login();
+    const system = page.locator("#system");
+    await expect(system).toBeEnabled();
+    let submitted = page.waitForResponse((response) => response.request().postDataJSON()?.action === "command-submit");
+    await system.click();
+    assert.equal((await (await submitted).json()).command.status, "queued");
+    const delivered = poll().command;
+    assert.equal(app.post({ ...device, action: "device-command-ack", command_id: delivered.command_id,
+      status: "rejected", timestamp_ms: now(), executed_at_ms: now(), state }).status, "rejected");
+    await expect(page.locator("#status")).toContainText("Command rejected");
+    await expect(system).toHaveText("OFF");
+    await expect(system).toBeEnabled();
+    advance(2500);
+    poll();
+    submitted = page.waitForResponse((response) => response.request().postDataJSON()?.action === "command-submit");
+    await system.click();
+    assert.equal((await (await submitted).json()).command.status, "queued");
+    assert.ok(poll().command);
+    advance(41000);
+    await page.clock.fastForward(43000);
+    await expect(page.locator("#status")).toContainText("No acknowledgement from ESP32");
+    await expect(system).toHaveText("OFF");
+    await expect(system).toBeDisabled();
+    assert.equal(calls.filter((call) => call === "command-submit").length, 2);
+  });
+});
+
+test("a lost submit response queries its original ID and never resubmits", { timeout: 15000 }, async () => {
+  let app;
+  let submitted;
+  await scenario(async ({ page, app: server, login, now, calls }) => {
+    app = server;
+    const state = telemetry(now());
+    app.sensor("initial", state);
+    app.props.set("COMMAND_CONTROL_ENABLED", "true");
+    const device = { command_protocol_version: 1, device_id: config.deviceId, device_token: fakeDeviceToken(),
+      boot_id: state.boot_id, connection_id: "lost-response-link" };
+    app.post({ ...device, action: "device-command-poll", timestamp_ms: now(), poll_seq: 0, state });
+    await page.goto(pageUrl);
+    await login();
+    const system = page.locator("#system");
+    await expect(system).toBeEnabled();
+    await system.click();
+    await expect.poll(() => submitted?.status).toBe("queued");
+    const delivery = app.post({ ...device, action: "device-command-poll", timestamp_ms: now(), poll_seq: 1, state });
+    assert.equal(delivery.command.command_id, submitted.command_id);
+    state.system_enabled = true;
+    assert.equal(app.post({ ...device, action: "device-command-ack", command_id: submitted.command_id,
+      status: "applied", timestamp_ms: now(), executed_at_ms: now(), state }).status, "applied");
+    await expect(page.locator("#status")).toContainText("Command confirmed by ESP32");
+    await expect(system).toHaveText("ON");
+    assert.equal(calls.filter((call) => call === "command-submit").length, 1);
+  }, { override: async (request, route) => {
+    if (request.action !== "command-submit") return;
+    submitted = app.post(request).command;
+    await route.abort("failed");
+    return false;
+  } });
+});
+
 test("end-to-end telemetry stays live during simulated Blynk quota exhaustion", async () => {
   await scenario(async ({ page, app, login, now }) => {
     const snapshot = telemetry(now() - 20, { do_mg_l: 8.17, motor_running: true });

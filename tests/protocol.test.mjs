@@ -77,3 +77,18 @@ test("failed first HTTPS request is offline and approved empty recovery displays
   assert.equal(state.accept({ serverTime: when, receivedAt: null, reading: null }, 20), false);
   assert.deepEqual(state.view(20), { status: "checking", reading: null });
 });
+
+test("a newer ESP32 reading blocks a command based on an older Blynk setting", () => {
+  const device = new DeviceState();
+  const next = telemetry(when + 1000, { system_enabled: true, seq: 2 });
+  const control = { boot_id: next.boot_id, connection_id: "link", seen_at_ms: when,
+    valid_until_ms: when + 28000, state_at_ms: when, state: reading };
+  const parse = (heartbeat) => parseLatest({ server_time_ms: when + 1000, received_at_ms: when + 1000,
+    reading: next, control: heartbeat }, deviceId);
+  device.accept(parse(control), 1000);
+  assert.equal(device.controls(1000), null);
+  assert.equal(device.display(device.view(1000).reading).system_enabled, true);
+  device.accept(parse({ ...control, state_at_ms: when + 1000, state: next }), 1000);
+  assert.equal(device.controls(1000).state.system_enabled, true);
+  assert.equal(device.controls(28000), null);
+});

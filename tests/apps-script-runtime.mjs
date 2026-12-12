@@ -6,6 +6,7 @@ import { fakeDeviceToken, fakeWebsitePassword } from "./fixtures.mjs";
 
 const source = readFileSync(new URL("../google-apps-script/Code.gs", import.meta.url), "utf8");
 const kdfSource = readFileSync(new URL("../google-apps-script/PasswordKdf.gs", import.meta.url), "utf8");
+const commandsSource = readFileSync(new URL("../google-apps-script/Commands.gs", import.meta.url), "utf8");
 const hash = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 export function websiteVerifier(password) {
   const salt = Buffer.alloc(16, 0x5a);
@@ -37,6 +38,7 @@ export function runtime({
   const cacheApi = {
     get: (key) => cache.get(key),
     put: (key, value) => cache.set(key, value),
+    remove: (key) => cache.delete(key),
   };
   const insertSheet = (name) => {
     const rows = [];
@@ -125,6 +127,7 @@ export function runtime({
   });
   runInContext(kdfSource, context);
   runInContext(source, context);
+  runInContext(commandsSource, context);
   function post(body, type = "text/plain;charset=UTF-8") {
     return context.doPost({ postData: { contents: JSON.stringify(body), type } });
   }

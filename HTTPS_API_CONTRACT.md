@@ -1,6 +1,6 @@
 # Oxygen in Water EEEM12 HTTPS API v1
 
-GitHub Pages อ่านข้อมูลจาก Apps Script โดยตรง ESP32 ส่ง snapshot จากการอ่านเซนเซอร์ชุดเดียวกับที่แจกให้ Blynk ไปยัง Apps Script ผ่าน HTTPS แยกกัน Google Sheets เป็นที่เก็บประวัติ กล่องควบคุมใน Dashboard ใช้แสดงสถานะและปิดการส่งคำสั่งทั้งฝั่งหน้าเว็บและ API
+GitHub Pages อ่านข้อมูลจาก Apps Script โดยตรง ESP32 ส่ง snapshot ชุดเดียวกับที่ส่งให้ Blynk ผ่าน HTTPS และ Google Sheets เก็บประวัติ Dashboard ใช้ Website session สำหรับอ่านข้อมูล การควบคุมผ่าน HTTPS เปิดได้ตาม [Command Contract v1](HTTPS_COMMAND_CONTRACT.md) และค่าเริ่มต้นยังเป็น Read-only
 
 ## Transport
 

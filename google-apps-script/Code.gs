@@ -46,6 +46,10 @@ function doPost(e) {
     const now = Date.now();
     const action = body.action;
     if (action === "login") return json_(login_(props, body.password, now));
+    if (action === "command-submit" || action === "command-status" ||
+        action === "device-command-poll" || action === "device-command-ack") {
+      return json_(commandApi_(props, body));
+    }
     if (action === "device-telemetry" || action === "device-alarm") {
       requireDevice_(props, body.device_token);
       return json_(writeDevice_(props, body, now, action === "device-alarm"));
@@ -58,8 +62,11 @@ function doPost(e) {
       });
       if (action === "latest") {
         const row = latestTelemetry_(props, now);
-        return json_({ ok: true, server_time_ms: Date.now(), received_at_ms: row ? row[1] : null,
-          reading: row ? readingFromRow_(row) : null });
+        const serverTime = Date.now();
+        const control = commandPresence_(serverTime);
+        const reading = row ? readingFromRow_(row) : null;
+        return json_({ ok: true, server_time_ms: serverTime, received_at_ms: row ? row[1] : null, reading,
+          ...(control && reading && control.boot_id === reading.boot_id ? { control } : {}) });
       }
       if (action === "history") {
         if (!HISTORY_PERIODS.includes(body.seconds)) fail_("INVALID_PERIOD");

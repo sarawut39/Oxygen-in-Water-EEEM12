@@ -1,8 +1,8 @@
 import "./style.css";
 import { loadConfig, type Config } from "./config.ts";
 import { addLivePoint, clearChart, drawChart, el, onRangeChange, range, render, setHistory } from "./dashboard-view.ts";
-import { HistoryApi, sessionError, type HistoryAlarm, type Session } from "./history-api.ts";
-import { DeviceState, pollIntervalMs } from "./protocol.ts";
+import { HistoryApi, sessionError, type CommandResult, type HistoryAlarm, type Session } from "./history-api.ts";
+import { DeviceState, pollIntervalMs, type ControlField } from "./protocol.ts";
 
 type DashboardSession = {
   api: HistoryApi;
@@ -18,12 +18,17 @@ type DashboardSession = {
   nextPoll: number;
   refreshAfter: number;
   alarms: HistoryAlarm[];
+  commandPending?: boolean;
+  commandRefreshRequired?: boolean;
+  commandMessage?: string;
 };
 
 const passwordInput = el<HTMLInputElement>("website-password");
 const visibility = el<HTMLButtonElement>("access-visibility");
 const submit = el<HTMLButtonElement>("access-submit");
 const details = el<HTMLDetailsElement>("alarms");
+const controlInputs = ["system", "mode", "manual", "hz", "slider-min", "slider-max"]
+  .map((id) => el<HTMLButtonElement | HTMLInputElement>(id));
 const time = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "medium",
 });
@@ -47,6 +52,9 @@ function updateDashboard() {
   const session = active;
   if (!session) return;
   const view = session.device.view(performance.now());
+  const enabled = !!session.device.controls(performance.now()) && !session.commandPending &&
+    !session.commandRefreshRequired && !document.hidden;
+  for (const control of controlInputs) control.disabled = !enabled;
   const status = el("status");
   status.dataset.state = view.status;
   status.textContent = {
@@ -54,8 +62,9 @@ function updateDashboard() {
     offline: session.readFailed ? "Offline • HTTPS connection unavailable" : "Offline • ESP32 has stopped reporting",
     stale: "Stale data • Waiting for fresh ESP32 telemetry",
     live: "Live • ESP32 telemetry",
-  }[view.status] + " • Controls disabled";
-  render(view.reading);
+  }[view.status] + (enabled ? "" : " • Controls disabled") +
+    (session.commandMessage ? " • " + session.commandMessage : "");
+  render(session.device.display(view.reading));
   el("clock").textContent = time.format(Date.now()) + " ICT";
 }
 
@@ -101,12 +110,84 @@ function logout(message = "", leaving = false) {
   el("login").hidden = false;
   el("dashboard").hidden = true;
   el("alarm-status").textContent = "";
+  for (const control of controlInputs) control.disabled = true;
   render(null);
   renderAlarms();
   clearChart();
   submit.disabled = !config;
   loginMessage(message);
   if (!leaving) passwordInput.focus();
+}
+
+const rejectedCommands: Record<string, string> = {
+  DEVICE_OFFLINE: "Command blocked: ESP32 control link unavailable",
+  CONTROL_DISABLED: "Command blocked: server control disabled",
+  COMMAND_BUSY: "Another command is pending",
+  COMMAND_LIMIT: "Command limit reached",
+  BAD_COMMAND: "Command rejected: invalid setting",
+  BAD_COMMAND_ID: "Command rejected: request expired",
+  COMMAND_CONFLICT: "Command conflict",
+  STATE_CHANGED: "Setting changed at ESP32. Review the current state",
+};
+const commandMessages: Partial<Record<CommandResult["status"], string>> = {
+  applied: "Command confirmed by ESP32",
+  rejected: "Command rejected by ESP32 or its current settings",
+  cancelled: "Command cancelled: control link or session changed",
+  expired: "Command expired before delivery",
+  timed_out: "No acknowledgement from ESP32",
+};
+
+async function sendCommand(field: ControlField, select: (current: boolean | number) => boolean | number) {
+  const session = active;
+  if (!session || session.commandPending || session.commandRefreshRequired || document.hidden) return;
+  const link = session.device.controls(performance.now());
+  if (!link) return;
+  const value = select(link.state[field]);
+  if (value === link.state[field]) return;
+  if ((field === "do_min" && Number(value) >= link.state.do_max) ||
+      (field === "do_max" && Number(value) <= link.state.do_min)) {
+    session.commandMessage = "DO Min must be lower than DO Max";
+    updateDashboard();
+    return;
+  }
+  const id = `${Math.floor(link.serverTime)}-${crypto.randomUUID().replaceAll("-", "")}`;
+  const timeout = AbortSignal.timeout(42_000);
+  const signal = AbortSignal.any([session.lifetime.signal, timeout]);
+  session.commandPending = true;
+  session.commandRefreshRequired = true;
+  session.commandMessage = "Waiting for ESP32 acknowledgement";
+  updateDashboard();
+  try {
+    let outcome: CommandResult | null = null;
+    try {
+      outcome = await session.api.submitCommand(session.credentials.token, session.deviceId, id, link, field, value, signal);
+    } catch (error) {
+      // A lost response may mean the server already accepted this ID. Query it without resubmitting.
+      if (error instanceof Error && (error.message === sessionError || error.message in rejectedCommands)) throw error;
+    }
+    while (!signal.aborted && (!outcome || !commandMessages[outcome.status])) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+      if (signal.aborted) break;
+      try {
+        outcome = await session.api.commandStatus(session.credentials.token, session.deviceId, id, signal);
+      } catch (error) {
+        if (error instanceof Error && error.message === sessionError) throw error;
+      }
+    }
+    session.commandMessage = outcome && commandMessages[outcome.status] || "No acknowledgement from ESP32";
+  } catch (error) {
+    if (sessionInvalid(error, session)) return;
+    session.commandMessage = error instanceof Error && rejectedCommands[error.message] || "No acknowledgement from ESP32";
+  } finally {
+    session.commandPending = false;
+    if (active === session) {
+      const pending = session.pending;
+      session.pending = undefined;
+      pending?.abort();
+      updateDashboard();
+      void poll(session);
+    }
+  }
 }
 
 function sessionInvalid(error: unknown, session: DashboardSession) {
@@ -152,6 +233,7 @@ async function loadAlarms() {
 
 async function poll(session: DashboardSession) {
   if (active !== session || document.hidden || session.pending) return;
+  const afterCommand = session.commandRefreshRequired && !session.commandPending;
   clearTimeout(session.pollTimer);
   const request = new AbortController();
   session.pending = request;
@@ -159,6 +241,7 @@ async function poll(session: DashboardSession) {
     const latest = await session.api.latest(session.credentials.token, session.deviceId, request.signal);
     if (active !== session || request.signal.aborted) return;
     session.readFailed = false;
+    if (afterCommand) session.commandRefreshRequired = false;
     session.nextPoll = pollIntervalMs;
     if (session.device.accept(latest, performance.now())) {
       const reading = session.device.view(performance.now()).reading;
@@ -239,7 +322,14 @@ el<HTMLFormElement>("access-login").onsubmit = async (event) => {
   }
 };
 
-for (const id of ["system", "mode", "manual", "hz"]) el<HTMLButtonElement>(id).disabled = true;
+el("system").onclick = () => { void sendCommand("system_enabled", (v) => !v); };
+el("mode").onclick = () => { void sendCommand("mode_auto", (v) => !v); };
+el("manual").onclick = () => { void sendCommand("vfd_manual", (v) => !v); };
+el("hz").onclick = () => { void sendCommand("freq_select", (v) => v === 50 ? 60 : 50); };
+for (const limit of ["min", "max"] as const) {
+  const slider = el<HTMLInputElement>(`slider-${limit}`);
+  slider.onchange = () => { void sendCommand(`do_${limit}`, () => slider.valueAsNumber); };
+}
 el("dashboard-logout").onclick = () => { logout(); };
 onRangeChange(() => { void loadHistory(); });
 details.ontoggle = () => { if (details.open) void loadAlarms(); renderAlarms(); };

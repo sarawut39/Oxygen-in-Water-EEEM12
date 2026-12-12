@@ -1,0 +1,38 @@
+{
+  "command_protocol_version": 1,
+  "device_id": "eem12-01",
+  "timing_ms": {
+    "poll": 20000,
+    "presence": 28000,
+    "queue": 25000,
+    "execution_max": 8000,
+    "ack_grace_after_expiry": 15000,
+    "request_id_max_age": 90000,
+    "ledger_retention": 300000
+  },
+  "fields": {
+    "system_enabled": { "type": "boolean" },
+    "mode_auto": { "type": "boolean" },
+    "vfd_manual": { "type": "boolean" },
+    "freq_select": { "enum": [50, 60] },
+    "do_min": { "type": "number", "minimum": 0, "maximum": 20, "step": 0.1 },
+    "do_max": { "type": "number", "minimum": 0, "maximum": 20, "step": 0.1 }
+  },
+  "state": {
+    "system_enabled": false,
+    "mode_auto": true,
+    "vfd_manual": false,
+    "motor_running": false,
+    "valve_open": false,
+    "freq_select": 50,
+    "do_min": 4,
+    "do_max": 8
+  },
+  "request_fields": {
+    "command-submit": ["session_token", "command_id", "boot_id", "connection_id", "field", "value", "expected"],
+    "command-status": ["session_token", "command_id"],
+    "device-command-poll": ["device_token", "boot_id", "connection_id", "timestamp_ms", "poll_seq", "state"],
+    "device-command-ack": ["device_token", "boot_id", "connection_id", "command_id", "status", "executed_at_ms", "timestamp_ms", "state"]
+  },
+  "statuses": ["queued", "dispatched", "applied", "rejected", "cancelled", "expired", "timed_out"]
+}
