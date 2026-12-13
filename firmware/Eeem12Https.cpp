@@ -1,4 +1,5 @@
 #include "Eeem12Https.h"
+#include "Eeem12CommandWire.h"
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -9,7 +10,7 @@
 #include <time.h>
 
 namespace {
-constexpr char deviceId[] = "eem12-01";
+using Eeem12CommandWire::deviceId;
 constexpr char endpointPrefix[] = "https://script.google.com/macros/s/";
 constexpr char replyPrefix[] = "https://script.googleusercontent.com/";
 constexpr uint32_t cadenceMs = 60000;
@@ -73,63 +74,6 @@ bool encode(const JsonDocument& document, char* payload, size_t size) {
     return serializeJson(document, payload, size) != 0;
 }
 
-void controlState(JsonObject target, const Eeem12Reading& state) {
-    target["system_enabled"] = state.systemEnabled;
-    target["mode_auto"] = state.modeAuto;
-    target["vfd_manual"] = state.vfdManual;
-    target["motor_running"] = state.motorRunning;
-    target["valve_open"] = state.valveOpen;
-    target["freq_select"] = state.frequencySelectionHz;
-    target["do_min"] = state.doMinMgL;
-    target["do_max"] = state.doMaxMgL;
-}
-
-struct CommandField {
-    const char* name;
-    Eeem12Command::Field field;
-    bool isSwitch;
-};
-
-constexpr CommandField commandFields[] = {
-    {"system_enabled", Eeem12Command::Field::SystemEnabled, true}, {"mode_auto", Eeem12Command::Field::ModeAuto, true},
-    {"vfd_manual", Eeem12Command::Field::VfdManual, true}, {"freq_select", Eeem12Command::Field::Frequency, false},
-    {"do_min", Eeem12Command::Field::DoMin, false}, {"do_max", Eeem12Command::Field::DoMax, false},
-};
-
-bool commandValues(JsonObjectConst command, Eeem12Command& result) {
-    const char* name = command["field"] | "";
-    for (const auto& field : commandFields) {
-        if (strcmp(field.name, name)) continue;
-        result.field = field.field;
-        if (field.isSwitch) {
-            if (!command["value"].is<bool>() || !command["expected"].is<bool>()) return false;
-            result.value = command["value"].as<bool>();
-            result.expected = command["expected"].as<bool>();
-            return true;
-        }
-        if (!command["value"].is<double>() || !command["expected"].is<double>()) return false;
-        result.value = command["value"].as<double>();
-        result.expected = command["expected"].as<double>();
-        if (field.field == Eeem12Command::Field::Frequency) {
-            return (result.value == 50 || result.value == 60) && (result.expected == 50 || result.expected == 60);
-        }
-        return isfinite(result.value) && isfinite(result.expected) && result.value >= 0 && result.value <= 20 &&
-            result.expected >= 0 && result.expected <= 20 && fabs(result.value * 10 - round(result.value * 10)) < 1e-5;
-    }
-    return false;
-}
-
-double confirmedSetting(Eeem12Command::Field field, const Eeem12Reading& state) {
-    switch (field) {
-        case Eeem12Command::Field::SystemEnabled: return state.systemEnabled;
-        case Eeem12Command::Field::ModeAuto: return state.modeAuto;
-        case Eeem12Command::Field::VfdManual: return state.vfdManual;
-        case Eeem12Command::Field::Frequency: return state.frequencySelectionHz;
-        case Eeem12Command::Field::DoMin: return state.doMinMgL;
-        case Eeem12Command::Field::DoMax: return state.doMaxMgL;
-    }
-    return NAN;
-}
 }
 
 bool Eeem12Https::begin(const char* execUrl, const char* deviceToken, const char* googleRootCaPem,
@@ -326,14 +270,8 @@ void Eeem12Https::pollCommands() {
         return;
     }
     JsonDocument poll;
-    poll["action"] = "device-command-poll";
-    poll["command_protocol_version"] = 1;
-    poll["device_token"] = token_;
-    poll["connection_id"] = connectionId_;
     const uint32_t seq = pollSequence_++;
-    poll["poll_seq"] = seq;
-    identity(poll.as<JsonObject>(), bootId_, epochMs());
-    controlState(poll["state"].to<JsonObject>(), state);
+    Eeem12CommandWire::poll(poll.to<JsonObject>(), token_, bootId_, connectionId_, epochMs(), seq, state);
     String body, response;
     serializeJson(poll, body);
     const bool contacted = exchange(body.c_str(), response) == Delivery::Acknowledged;
@@ -351,27 +289,17 @@ void Eeem12Https::pollCommands() {
     lastContactMs_ = sentAtMs;
     const JsonObjectConst payload = reply["command"].as<JsonObjectConst>();
     if (payload.isNull()) return;
-    const char* id = payload["command_id"] | "";
-    const char* boot = payload["boot_id"] | "";
-    const char* connection = payload["connection_id"] | "";
     Eeem12Command command{};
     command.generation = linkedGeneration_;
-    command.executeBeforeMs = payload["execute_before_ms"] | uint64_t{0};
-    command.ackDeadlineMs = payload["ack_deadline_ms"] | uint64_t{0};
     const uint64_t receivedAt = epochMs();
-    if (strlen(id) != 46 || !identifier(id) || !strcmp(id, lastCommand_) ||
-        strcmp(boot, bootId_) || strcmp(connection, connectionId_) ||
-        command.executeBeforeMs <= receivedAt || command.executeBeforeMs - receivedAt > 13000 ||
-        command.ackDeadlineMs < command.executeBeforeMs || command.ackDeadlineMs - receivedAt > 45000 ||
-        !commandValues(payload, command)) return;
-    snprintf(command.id, sizeof(command.id), "%s", id);
+    if (!Eeem12CommandWire::decode(payload, bootId_, connectionId_, lastCommand_, receivedAt, command)) return;
     command.receivedAtMs = millis();
     // Bound by both wall clock and elapsed time, including if NTP adjusts the clock backwards.
     const auto remaining = command.executeBeforeMs - receivedAt;
     command.startWindowMs = remaining < 8000 ? remaining : 8000;
     if (!mayApply(command) || !control_.readState(state)) return;
-    snprintf(lastCommand_, sizeof(lastCommand_), "%s", id);
-    const bool applicable = fabs(confirmedSetting(command.field, state) - command.expected) <= 1e-5 &&
+    snprintf(lastCommand_, sizeof(lastCommand_), "%s", command.id);
+    const bool applicable = fabs(Eeem12CommandWire::confirmedSetting(command.field, state) - command.expected) <= 1e-5 &&
         (command.field != Eeem12Command::Field::DoMin || command.value < state.doMaxMgL) &&
         (command.field != Eeem12Command::Field::DoMax || command.value > state.doMinMgL);
     const Eeem12CommandResult result = applicable && mayApply(command)
@@ -379,18 +307,10 @@ void Eeem12Https::pollCommands() {
     if (!result.decisionAtMs || result.decisionAtMs >= command.executeBeforeMs ||
         epochMs() >= command.ackDeadlineMs || command.generation != generation_.load() ||
         !control_.readState(state) || (result.applied &&
-        !(fabs(confirmedSetting(command.field, state) - command.value) <= 1e-5))) return;
+        !(fabs(Eeem12CommandWire::confirmedSetting(command.field, state) - command.value) <= 1e-5))) return;
 
     JsonDocument ack;
-    ack["action"] = "device-command-ack";
-    ack["command_protocol_version"] = 1;
-    ack["device_token"] = token_;
-    ack["connection_id"] = connectionId_;
-    ack["command_id"] = command.id;
-    ack["status"] = result.applied ? "applied" : "rejected";
-    ack["executed_at_ms"] = result.decisionAtMs;
-    identity(ack.as<JsonObject>(), bootId_, epochMs());
-    controlState(ack["state"].to<JsonObject>(), state);
+    Eeem12CommandWire::ack(ack.to<JsonObject>(), token_, bootId_, connectionId_, epochMs(), command, result, state);
     serializeJson(ack, body);
     for (uint8_t attempt = 0; attempt < 2; ++attempt) {
         if (epochMs() >= command.ackDeadlineMs || command.generation != generation_.load() ||

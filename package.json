@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:browser": "node --experimental-strip-types --test tests/*.e2e.mjs",
+    "test:sil": "node tests/command-sil.mjs",
     "scan": "node scripts/scan-release.mjs",
     "build": "vite build && node scripts/pages-output.mjs",
     "preview": "vite preview"

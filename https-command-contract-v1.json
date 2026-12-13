@@ -34,5 +34,10 @@
     "device-command-poll": ["device_token", "boot_id", "connection_id", "timestamp_ms", "poll_seq", "state"],
     "device-command-ack": ["device_token", "boot_id", "connection_id", "command_id", "status", "executed_at_ms", "timestamp_ms", "state"]
   },
+  "response_fields": {
+    "device-command-poll": ["ok", "server_time_ms", "poll_seq", "command"],
+    "device-command-ack": ["ok", "command_id", "status"],
+    "delivery": ["command_id", "boot_id", "connection_id", "field", "value", "expected", "execute_before_ms", "ack_deadline_ms"]
+  },
   "statuses": ["queued", "dispatched", "applied", "rejected", "cancelled", "expired", "timed_out"]
 }

@@ -89,6 +89,21 @@ test("rejects an invalid non-Google config without attempting network or login",
   }, { ready: false });
 });
 
+test("the installed Content Security Policy blocks non-Google outbound requests", async () => {
+  await scenario(async ({ page, blocked }) => {
+    await page.goto(pageUrl);
+    const event = await page.evaluate(async () => {
+      const violation = new Promise((resolve) => document.addEventListener("securitypolicyviolation", (event) => {
+        resolve({ directive: event.effectiveDirective, uri: event.blockedURI });
+      }, { once: true }));
+      await fetch("https://outside-policy.invalid/", { method: "POST", body: "test only" }).catch(() => {});
+      return Promise.race([violation, new Promise((resolve) => setTimeout(() => resolve(null), 1000))]);
+    });
+    assert.deepEqual(event, { directive: "connect-src", uri: "https://outside-policy.invalid/" });
+    assert.deepEqual(blocked, []);
+  });
+});
+
 test("blocks website password submission to an outdated Apps Script deployment", async () => {
   await scenario(async ({ page, calls }) => {
     await page.goto(pageUrl);

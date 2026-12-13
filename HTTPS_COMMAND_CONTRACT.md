@@ -56,7 +56,7 @@ Browser เปิดปุ่มเมื่อมี Telemetry สดและ 
 - คืน `decisionAtMs` จาก UTC ตอน controller รับหรือปฏิเสธ และคืน `applied=true` หลังยืนยันค่าที่ใช้จริงเท่านั้น ใช้ผล controller ชุดเดียวกับที่ Blynk แสดง ถ้าไม่สามารถยืนยันได้ในช่วง ACK ให้รายงาน Timeout ผ่าน Website โดยเปิดให้อ่าน snapshot ต่อ
 - โมดูล HTTPS worker แยกจาก control loop ไม่รับคำสั่งจาก Blynk Cloud และไม่ต้องรอการเชื่อมต่อ Blynk การซิงโครไนซ์ค่ากลับไป Blynk ต้องใช้อินเทอร์เฟซเดิมของ firmware เมื่อ Blynk เชื่อมต่อได้และส่ง state ตามโควตาที่มี
 
-ไฟล์ใน Branch นี้มี transport และ hook interface สำหรับ ESP32 การผูก hooks เข้ากับ Production firmware รุ่นจริงและการยืนยันความเท่ากันของผล Blynk กับ ESP32 ต้องใช้ source ฝั่งเครื่องนั้นและทดสอบกับบอร์ดจริง [ตำแหน่ง snapshot และ Telemetry hooks](firmware/EEEM12_HOOKS.md)
+Branch นี้มี transport, controller mailbox และตัวสร้าง Candidate ที่ผูก hooks กับซอร์สอ้างอิง `phase06d5a-integration/development` แล้ว การใช้กับ Production firmware ต้องเทียบ revision ของเครื่องจริงและยืนยันบนบอร์ด [ขั้นตอนและหลักฐาน Software Verification](FINAL_VERIFICATION.md)
 
 ซอร์สอ้างอิง `phase06d5a-integration/development/src/main.cpp` มีจุดรับ Blynk ต่อไปนี้ ให้ตรวจชื่อและ semantics กับ Production firmware รุ่นที่จะติดตั้งก่อนผูก hooks
 
