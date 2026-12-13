@@ -2,7 +2,7 @@ name: EEEM12 GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, https-bidirectional-control]
   pull_request:
     branches: [main]
   workflow_dispatch:

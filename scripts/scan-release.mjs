@@ -2,14 +2,16 @@ import { execFileSync } from "node:child_process";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 
+const googleTestEvidence = "archive/google-command-sil-20261213T162234241Z.log";
 const sourceRoots = [
   ".github", ".gitignore", "google-apps-script", "public", "scripts", "src", "tests",
   "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts",
   "firmware", "GITHUB_PAGES_INSTALLATION.md", "GOOGLE_SHEETS_INSTALLATION.md",
   "HTTPS_API_CONTRACT.md", "https-contract-v1.json", "HTTPS_INSTALLATION.md", "WEB_FINAL_VERIFICATION.md",
   "HTTPS_COMMAND_CONTRACT.md", "https-command-contract-v1.json", "FINAL_VERIFICATION.md",
+  "FINAL_RELEASE_REPORT.md", googleTestEvidence,
 ];
-const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|Commands\.gs|PasswordKdf\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.(?:mjs|ps1)|src\/[a-z-]+\.(?:ts|css)|tests\/[a-z0-9.-]+\.(?:mjs|gs)|firmware\/[a-z0-9/_.-]+\.(?:cpp|h|ini|md)|index\.html|package(?:-lock)?\.json|https-(?:command-)?contract-v1\.json|tsconfig\.json|vite\.config\.ts|(?:HTTPS_API_CONTRACT|HTTPS_COMMAND_CONTRACT|HTTPS_INSTALLATION|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_VERIFICATION|FINAL_VERIFICATION)\.md)$/i;
+const sourceFiles = /^(?:\.(?:github\/workflows\/pages\.yml|gitignore)|google-apps-script\/(?:Code\.gs|Commands\.gs|PasswordKdf\.gs|appsscript\.json)|public\/config\.json|scripts\/[a-z-]+\.(?:mjs|ps1)|src\/[a-z-]+\.(?:ts|css)|tests\/[a-z0-9.-]+\.(?:mjs|gs)|firmware\/[a-z0-9/_.-]+\.(?:cpp|h|ini|md)|index\.html|package(?:-lock)?\.json|https-(?:command-)?contract-v1\.json|tsconfig\.json|vite\.config\.ts|(?:HTTPS_API_CONTRACT|HTTPS_COMMAND_CONTRACT|HTTPS_INSTALLATION|GITHUB_PAGES_INSTALLATION|GOOGLE_SHEETS_INSTALLATION|WEB_FINAL_VERIFICATION|FINAL_VERIFICATION|FINAL_RELEASE_REPORT)\.md)$/i;
 const outputFiles = /^dist\/(?:index\.html|404\.html|config\.json|\.nojekyll|assets\/[\w-]+\.(?:js|css))$/;
 const forbidden = [
   ["private-key material", /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/],
@@ -44,11 +46,12 @@ const dist = args.has("--dist");
 let paths;
 if (dist) paths = await files("dist");
 else if (args.has("--tracked")) paths = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
-  .split("\0").filter((path) => path && !path.startsWith("archive/"));
+  .split("\0").filter((path) => path && (path === googleTestEvidence || !path.startsWith("archive/")));
 else paths = (await Promise.all(sourceRoots.map(files))).flat();
 
 for (const path of paths) {
-  if (!(dist ? outputFiles : sourceFiles).test(path)) {
+  const allowed = dist ? outputFiles.test(path) : path === googleTestEvidence || sourceFiles.test(path);
+  if (!allowed) {
     throw new Error("Unexpected release path: " + path);
   }
   const entry = await lstat(path);

@@ -1,0 +1,16 @@
+{"target":"GOOGLE TEST","name":"TEST attestation","status":"PASS"}
+{"target":"GOOGLE TEST","name":"Google TEST UTC calibration","status":"PASS","detail":"Google minus host -63510 ms; uncertainty 1562 ms"}
+{"target":"GOOGLE TEST","name":"Native firmware SIL build","status":"PASS"}
+{"target":"GOOGLE TEST","name":"Command routes reject unauthorized requests","status":"PASS"}
+{"target":"GOOGLE TEST","name":"TEST Website Password and session","status":"PASS"}
+{"target":"GOOGLE TEST","name":"TEST Device Token and initial Firmware SIL heartbeat","status":"PASS"}
+{"target":"GOOGLE TEST","name":"system_enabled","status":"PASS"}
+{"target":"GOOGLE TEST","name":"mode_auto","status":"PASS"}
+{"target":"GOOGLE TEST","name":"vfd_manual","status":"PASS"}
+{"target":"GOOGLE TEST","name":"freq_select","status":"PASS"}
+{"target":"GOOGLE TEST","name":"do_min","status":"PASS"}
+{"target":"GOOGLE TEST","name":"do_max","status":"PASS"}
+{"target":"GOOGLE TEST","name":"TEST Sheets history readback of all six snapshots","status":"PASS"}
+{"target":"GOOGLE TEST","name":"Rejected firmware command","status":"PASS"}
+{"target":"GOOGLE TEST","name":"Expired command and changed connection","status":"PASS"}
+PASS Temporary DPAPI TEST configuration removed

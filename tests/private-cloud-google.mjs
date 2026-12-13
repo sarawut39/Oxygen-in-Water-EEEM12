@@ -1,11 +1,11 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { telemetry } from "./fixtures.mjs";
+import { request, verifyGoogleTest } from "./google-test-target.mjs";
 
 const production = JSON.parse(readFileSync(new URL("../public/config.json", import.meta.url), "utf8"));
-const productionSheetSha256 = "5ffe3e7ce24eee392528db5786546be25f76bbc4fb6b3aeb4717fbf12019a207";
 const day = 86400000;
 const fixture = JSON.parse(readFileSync(new URL("../https-contract-v1.json", import.meta.url), "utf8"));
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -26,21 +26,6 @@ function notTested(name) {
   process.exitCode = 1;
 }
 let endpoint;
-async function request(url, body, metadata) {
-  let response = await fetch(url, {
-    method: body ? "POST" : "GET", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(35000),
-    ...(body ? { headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify(body) } : {}),
-  });
-  if ([302, 303].includes(response.status)) {
-    const target = new URL(response.headers.get("location"));
-    if (target.origin !== "https://script.googleusercontent.com" || target.username || target.password) throw new Error();
-    await response.body?.cancel();
-    response = await fetch(target, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20000) });
-  }
-  if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error();
-  if (metadata) metadata.now = Date.parse(response.headers.get("date") ?? "");
-  return response.json();
-}
 const post = (action, fields = {}, metadata) => request(endpoint, { ...fields, action }, metadata);
 
 async function verifyBrowser(expectedAlarm) {
@@ -107,21 +92,7 @@ async function verifyBrowser(expectedAlarm) {
 }
 
 try {
-  if (!config) throw new Error();
-  endpoint = new URL(config.api_url);
-  if (endpoint.origin !== "https://script.google.com" || !/^\/macros\/s\/[\w-]+\/exec$/.test(endpoint.pathname) ||
-      endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-      endpoint.pathname === new URL(production.appsScriptUrl).pathname ||
-      !/^[\w-]{30,100}$/.test(config.spreadsheet_id) ||
-      !config.password || !config.device_token) throw new Error();
-  const hash = createHash("sha256").update(config.spreadsheet_id, "utf8").digest();
-  if (hash.toString("hex") === productionSheetSha256) throw new Error();
-  const scopeUrl = new URL(endpoint);
-  scopeUrl.searchParams.set("action", "verification-scope");
-  const scope = await request(scopeUrl);
-  if (scope.ok !== true || scope.environment !== "test" || scope.transport !== "https-telemetry" ||
-      scope.protocol_version !== 1 || !/^[a-f0-9]{64}$/.test(scope.spreadsheet_sha256 ?? "") ||
-      !timingSafeEqual(hash, Buffer.from(scope.spreadsheet_sha256, "hex"))) throw new Error();
+  endpoint = await verifyGoogleTest(config);
   console.log("PASS New HTTPS TEST deployment attests the configured non-Production spreadsheet");
 
   stage = "authentication";

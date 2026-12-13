@@ -171,7 +171,7 @@ function commandPoll_(props, body, now) {
         };
       }
     }
-    changed ||= !!command || item.status !== "dispatched";
+    changed = changed || command !== null || item.status !== "dispatched";
   }
   if (changed) saveCommands_(props, ledger);
   storePresence_(presence);

@@ -176,3 +176,22 @@ test("24 hours of 20-second idle device polls uses exactly 12,960 Properties rea
   assert.equal(app.metrics.writes - before.writes, 0);
   assert.equal(app.metrics.sheetOpens - before.sheetOpens, 0);
 });
+
+test("dispatch and timeout write the ledger once each while unchanged polls leave it untouched", () => {
+  const { app, enable, advance, poll, request, submit, status } = scenario();
+  enable();
+  poll();
+  const entry = request();
+  assert.equal(submit(entry).command.status, "queued");
+  const before = app.metrics.writes;
+  assert.equal(poll().command.command_id, entry.command_id);
+  assert.equal(app.metrics.writes, before + 1);
+  assert.equal(poll().command, null);
+  assert.equal(app.metrics.writes, before + 1);
+  advance(contract.timing_ms.queue + contract.timing_ms.ack_grace_after_expiry);
+  assert.equal(poll().command, null);
+  assert.equal(status(entry.command_id).status, "timed_out");
+  assert.equal(app.metrics.writes, before + 2);
+  assert.equal(poll().command, null);
+  assert.equal(app.metrics.writes, before + 2);
+});
